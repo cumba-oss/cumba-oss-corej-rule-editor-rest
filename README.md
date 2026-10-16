@@ -211,13 +211,12 @@ branch declares none): the SPA's engine-version banner compares the two (O13).
   judges a run with the confined `SidecarResolver`; `ScenarioReports` + `JsonReportWriter`
   write the report; `ViolationLocationCheck.toExpectations` proposes the expectations, rendered
   by `RuleTestCdt`'s own writer; `CdtDocument` splices the grid. Nothing here re-implements a
-  verdict. ⚠ The engine derives `Sensitivity` before it knows a rule is parked, so a parked
-  rule can carry a `SENSITIVITY_UNDERIVABLE` the gate never raises: the editor drops it
-  (`RuleAnalyser`, PLAN-rule-editor §12) until the one-line engine fix lands. A parked rule is
-  never loaded, yet its derived fields, references and scope universe come from the same check
-  read without its `Executability` (the engine's reading), its `Authorities` from the parked
-  canonical node. A class variable (`--ENDTC`) lists the concrete ones (`AEENDTC`) whose prefix
-  is an in-scope dataset.
+  verdict. The engine derives no `Sensitivity` for a parked rule (the gate drops it first), so a
+  parked rule carries no `SENSITIVITY_UNDERIVABLE` and `RuleAnalyser` passes every diagnostic
+  through unfiltered. A parked rule is never loaded, yet its derived fields, references and scope
+  universe come from the same check read without its `Executability` (the engine's reading), its
+  `Authorities` from the parked canonical node. A class variable (`--ENDTC`) lists the concrete
+  ones (`AEENDTC`) whose prefix is an in-scope dataset.
 - **The metadata store** (`editor.metadata-store`, else `CDISC_METADATA_STORE`, else
   `-Dcdisc.metadata.store` — the configured path, whether or not the file exists yet) is opened
   at startup and shared read-only; the run workers get its path. ⛔ CDISC Library content comes

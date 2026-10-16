@@ -26,7 +26,8 @@ import org.junit.jupiter.api.Test;
 /**
  * The analysis of a buffer against the miniature corpus and the fixture store: diagnostics with
  * ranges, the derived fields, the scope universe and its variable catalogue, the referenced
- * variables, and the parked-rule suppression of {@code SENSITIVITY_UNDERIVABLE} (§12).
+ * variables, and that a parked rule carries no {@code SENSITIVITY_UNDERIVABLE} — the engine's own
+ * behaviour since {@code cumba-corej} {@code 5657c0a}, which the analyser reports unfiltered (§12).
  */
 class RuleAnalyserTest
 {
@@ -155,7 +156,8 @@ class RuleAnalyserTest
     void aParkedRuleIsReportedParkedWithoutTheSensitivityError() throws IOException
     {
         // A Check the classifier cannot derive a Sensitivity for (no operands it knows): on a
-        // packaged rule that is SENSITIVITY_UNDERIVABLE; parked, the gate never raises it (§12).
+        // packaged rule that is SENSITIVITY_UNDERIVABLE; parked, the engine itself never derives
+        // it (cumba-corej 5657c0a), and the analyser passes every diagnostic through (§12).
         String parked = """
                 Core:
                   Id: "CDISC-CG9999"
@@ -176,13 +178,17 @@ class RuleAnalyserTest
         assertFalse(a.loaded());
         assertTrue(a.diagnostics().stream().anyMatch(d -> "PARKED".equals(d.code())));
         assertFalse(
-                a.diagnostics().stream()
-                        .anyMatch(d -> RuleAnalyser.SENSITIVITY_UNDERIVABLE.equals(d.code())),
+                a.diagnostics().stream().anyMatch(d -> "SENSITIVITY_UNDERIVABLE".equals(d.code())),
                 a.diagnostics().toString());
-        // the same Check NOT parked keeps whatever the engine says about it
+        // the same Check NOT parked does raise it: the fixture reaches the derivation, so the
+        // parked assertion above cannot pass vacuously
         Analysis live = analyser.analyse(corpus(), "rules-src/checks/CDISC/CDISC-CG9999.yaml",
                 parked.replace("Executability: \"Not Executable\"\n", ""), null);
         assertFalse(live.parked());
+        assertTrue(
+                live.diagnostics().stream()
+                        .anyMatch(d -> "SENSITIVITY_UNDERIVABLE".equals(d.code())),
+                live.diagnostics().toString());
     }
 
 

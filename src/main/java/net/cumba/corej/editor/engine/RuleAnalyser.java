@@ -33,13 +33,6 @@ import org.springframework.stereotype.Component;
  * In-process — no data, no execution (§5.8.5); the buffer's size is capped by the controller.
  *
  * <p>
- * ⚠ The engine derives {@code Sensitivity} before it knows a rule is parked, while the corpus gate
- * drops parked rules first — so a parked rule can carry a {@code SENSITIVITY_UNDERIVABLE} error the
- * gate never raises (PLAN-rule-editor §12, left for phase 3). Until the one-line engine fix lands,
- * the editor drops that diagnostic on a parked rule here, in one place.
- * </p>
- *
- * <p>
  * A parked rule is never loaded, so the assembler gives it no {@code Rule} — yet its author edits
  * it (REST review #8). The derived fields, the referenced variables and the scope universe then
  * come from the same check assembled without its {@code Executability} (the engine's own reading,
@@ -68,8 +61,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class RuleAnalyser
 {
-
-    static final String SENSITIVITY_UNDERIVABLE = "SENSITIVITY_UNDERIVABLE";
 
     private final EngineStore store;
 
@@ -250,10 +241,6 @@ public class RuleAnalyser
         List<Analysis.Diagnostic> diagnostics = new ArrayList<>();
         for (RuleDiagnostic d : aAssembled.diagnostics())
         {
-            if (aAssembled.parked() && SENSITIVITY_UNDERIVABLE.equals(d.code()))
-            {
-                continue;
-            }
             diagnostics.add(toDiagnostic(d));
         }
         Rule rule = aInsight;
