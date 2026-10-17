@@ -1,6 +1,9 @@
 package net.cumba.corej.editor.run;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -29,16 +32,29 @@ import org.jspecify.annotations.Nullable;
  *            the metadata store file, or {@code null}
  * @param engineVersion
  *            the engine version printed in the report, or {@code null}
+ * @param family
+ *            the rule's family directory ({@code CDISC}, {@code FDA}, …), or {@code null}
+ * @param packageReported
+ *            per package of the authored check ({@code standard-version} key): the datasets the
+ *            family's other rules in it report absent — empty unless the scenario carries
+ *            {@code #reported-absent} ({@link PackageCoverage})
  */
 public record RunJob(String checkYaml, @Nullable String docYaml,
         List<StandardRefJson> packageStandards, String cdtText, String scenarioFile,
         String sidecarRoot, @Nullable String dictionariesDir, @Nullable String storePath,
-        @Nullable String engineVersion)
+        @Nullable String engineVersion, @Nullable String family,
+        Map<String, List<String>> packageReported)
 {
 
     public RunJob
     {
         packageStandards = List.copyOf(packageStandards);
+        Map<String, List<String>> copy = new LinkedHashMap<>();
+        if (packageReported != null)
+        {
+            packageReported.forEach((k, v) -> copy.put(k, List.copyOf(v)));
+        }
+        packageReported = Collections.unmodifiableMap(copy);
     }
 
     /** A {@code StandardRef} on the wire ({@code id}, {@code role} as its wire name). */

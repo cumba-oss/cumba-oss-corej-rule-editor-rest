@@ -258,6 +258,58 @@ class RunServiceTest
     }
 
 
+    /**
+     * A presence rule check file: {@code not ds_exists(<DS>)} under the given scope, SDTMIG 3.4.
+     */
+    static String presenceRule(String aId, String aDataset, String aScope)
+    {
+        return "Core:\n  Id: \"" + aId + "\"\n  Status: \"Published\"\n" + "Description: \"The "
+                + aDataset + " dataset is not present.\"\n"
+                + "Scope:\n  Domains:\n    Include:\n    - \"" + aScope + "\"\n"
+                + "Check:\n  expression: >-\n    not ds_exists(\"" + aDataset + "\")\n"
+                + "Outcome:\n  Message: \"m\"\n"
+                + "Standards:\n- Organization: \"CDISC\"\n  Standards:\n"
+                + "  - Name: \"SDTMIG\"\n    Version: \"3.4\"\n";
+    }
+
+
+    @Test
+    void aReportedAbsentScenarioCarriesTheCoverageOfThePackagesOtherRules() throws IOException
+    {
+        // TS: an unscoped presence rule of the same family and package — covered. TA: scoped to
+        // DM, no study-wide guarantee. DM: the right shape, another family. Only TS is covered.
+        RunService runs = service("ws-coverage", Duration.ofMinutes(2), 1, 1, 0);
+        MapSource source = corpus()
+                .put(CorpusLayout.checkPath("CDISC", "CDISC-CG9901"),
+                        presenceRule("CDISC-CG9901", "TS", "ALL"))
+                .put(CorpusLayout.checkPath("CDISC", "CDISC-CG9902"),
+                        presenceRule("CDISC-CG9902", "TA", "DM"))
+                .put(CorpusLayout.checkPath("FDA", "FDA-SD9903"),
+                        presenceRule("FDA-SD9903", "DM", "ALL"));
+        String cdt = RunExecutorTest.reportedAbsent("TS");
+        RunService.PreparedRun prepared = runs.prepare(source, RemoteRepo.CHECK_B,
+                RemoteRepo.CHECK_B_TEXT, null, RemoteRepo.SCENARIO_B_INVALID, cdt);
+        try
+        {
+            assertEquals("CDISC", prepared.job().family());
+            assertEquals(java.util.Map.of("sdtmig-3-4", List.of("TS")),
+                    prepared.job().packageReported());
+            RunReport r = RunExecutor.execute(prepared.job());
+            assertEquals("OK", r.code(), r.detail());
+        }
+        finally
+        {
+            RunService.deleteTree(prepared.scratch());
+        }
+        // Without the directive the branch is not walked at all.
+        RunService.PreparedRun plain = runs.prepare(source, RemoteRepo.CHECK_B,
+                RemoteRepo.CHECK_B_TEXT, null, RemoteRepo.SCENARIO_B_INVALID,
+                RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        RunService.deleteTree(plain.scratch());
+        assertEquals(java.util.Map.of(), plain.job().packageReported());
+    }
+
+
     @Test
     void aFailedExportLeavesNoScratch() throws IOException
     {

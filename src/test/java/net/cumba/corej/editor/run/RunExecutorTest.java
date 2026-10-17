@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import net.cumba.corej.editor.corpus.CorpusLayout;
 import net.cumba.corej.editor.engine.CdtService;
 import net.cumba.corej.editor.engine.Json;
@@ -45,11 +46,21 @@ class RunExecutorTest
     static RunJob job(Path aRoot, String aCheck, String aCdt, @Nullable String aStore)
         throws IOException
     {
+        return job(aRoot, aCheck, aCdt, aStore, Map.of());
+    }
+
+
+    /** {@link #job} with the server-derived {@code #reported-absent} package coverage. */
+    static RunJob job(Path aRoot, String aCheck, String aCdt, @Nullable String aStore,
+            Map<String, List<String>> aPackageReported)
+        throws IOException
+    {
         Path dir = suites(aRoot);
         Path file = dir.resolve("buffer.cdt");
         Files.writeString(file, aCdt);
         return new RunJob(aCheck, null, STANDARDS, aCdt, file.toString(),
-                aRoot.resolve(CorpusLayout.SCENARIOS).toString(), null, aStore, "test-engine");
+                aRoot.resolve(CorpusLayout.SCENARIOS).toString(), null, aStore, "test-engine",
+                "CDISC", aPackageReported);
     }
 
 
@@ -300,10 +311,66 @@ class RunExecutorTest
     {
         RunJob job = new RunJob(RemoteRepo.CHECK_B_TEXT, null, STANDARDS,
                 RemoteRepo.SCENARIO_B_INVALID_TEXT, aRoot.resolve("nowhere/x.cdt").toString(),
-                aRoot.resolve("nowhere").toString(), null, null, null);
+                aRoot.resolve("nowhere").toString(), null, null, null, null, Map.of());
         RunReport r = RunExecutor.execute(job);
         assertEquals("FAIL", r.outcome());
         assertEquals("SIDECAR", r.code());
+    }
+
+
+    /** CG0270's violation scenario with a {@code #reported-absent} line after {@code #test}. */
+    static String reportedAbsent(String aNames)
+    {
+        return RemoteRepo.SCENARIO_B_INVALID_TEXT.replace(
+                "#test CDISC-CG0270 expect=violation domain=AE\n",
+                "#test CDISC-CG0270 expect=violation domain=AE\n#reported-absent " + aNames + "\n");
+    }
+
+
+    @Test
+    void aReportedAbsentNameThePackageDoesNotReportIsRefusedAsTheCorpusRefusesIt(
+            @TempDir Path aRoot)
+        throws IOException
+    {
+        // The corpus factory fails this scenario (ReportedAbsentCoverage): no rule of the
+        // package reports POOLDEF, so a run would never silence the dependant. The editor must
+        // refuse it with the same message rather than pass it.
+        RunReport r = RunExecutor
+                .execute(job(aRoot, RemoteRepo.CHECK_B_TEXT, reportedAbsent("POOLDEF"), null));
+        assertEquals("FAIL", r.outcome(), r.detail());
+        assertEquals(RunExecutor.REPORTED_ABSENT, r.code(), r.detail());
+        assertTrue(r.detail().startsWith("Scenario CDISC-CG0270 ("), r.detail());
+        assertTrue(
+                r.detail()
+                        .contains(") declares #reported-absent [POOLDEF], but no rule of the"
+                                + " cdisc family's 'sdtmig-3-4' package reports that absence"),
+                r.detail());
+        assertNull(r.evaluation(), "refused before the run");
+    }
+
+
+    @Test
+    void aReportedAbsentNameThePackageReportsRuns(@TempDir Path aRoot) throws IOException
+    {
+        // The over-fire arm: TS is covered by the package's other rules (the server's
+        // derivation), so the scenario runs as before; the run judges it (AE is supplied, so
+        // CG0270 executes and fires).
+        RunReport r = RunExecutor.execute(job(aRoot, RemoteRepo.CHECK_B_TEXT, reportedAbsent("TS"),
+                null, Map.of("sdtmig-3-4", List.of("TS"))));
+        assertEquals("PASS", r.outcome(), r.detail());
+        assertEquals("OK", r.code(), r.detail());
+    }
+
+
+    @Test
+    void theCoverageIsThatOfThePackageTheCorpusSelects(@TempDir Path aRoot) throws IOException
+    {
+        // TS covered in another package only: the scenario runs from sdtmig-3-4 (the rule's
+        // package, the corpus's canonical fallback), so it is refused.
+        RunReport r = RunExecutor.execute(job(aRoot, RemoteRepo.CHECK_B_TEXT, reportedAbsent("TS"),
+                null, Map.of("sdtmig-3-4", List.of("DM"), "sdtmig-3-3", List.of("TS"))));
+        assertEquals(RunExecutor.REPORTED_ABSENT, r.code(), r.detail());
+        assertTrue(r.detail().contains("the package reports [DM]."), r.detail());
     }
 
 

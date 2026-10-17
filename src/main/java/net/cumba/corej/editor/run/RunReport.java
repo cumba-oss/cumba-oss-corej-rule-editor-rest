@@ -18,8 +18,9 @@ import org.jspecify.annotations.Nullable;
  * @param code
  *            {@code OK} or the engine's mapping-table code ({@code SCOPE}, {@code VERDICT},
  *            {@code LOCATION}, {@code PARSE}, {@code SIDECAR}, …); the editor adds
- *            {@code RULE_ERRORS}, {@code PARKED}, {@code TIMEOUT}, {@code WORKER_FAILED},
- *            {@code TOO_LARGE} (the worker's report exceeded {@code editor.run.max-report-bytes})
+ *            {@code RULE_ERRORS}, {@code PARKED}, {@code REPORTED_ABSENT}, {@code TIMEOUT},
+ *            {@code WORKER_FAILED}, {@code TOO_LARGE} (the worker's report exceeded
+ *            {@code editor.run.max-report-bytes})
  * @param detail
  *            the message
  * @param scopeGate

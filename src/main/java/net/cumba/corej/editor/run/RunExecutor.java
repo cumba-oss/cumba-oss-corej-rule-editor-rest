@@ -59,6 +59,9 @@ public final class RunExecutor
 
     static final String PARKED = "PARKED";
 
+    /** A {@code #reported-absent} name the package does not report (the corpus refuses it too). */
+    static final String REPORTED_ABSENT = "REPORTED_ABSENT";
+
     private RunExecutor()
     {
     }
@@ -113,11 +116,17 @@ public final class RunExecutor
                     "the sidecar tree cannot be opened: " + e.getMessage(), diagnostics, millis(t0),
                     "inline");
         }
+        RuleTestScenario scenario = parseQuietly(aJob.cdtText(), sidecars, scenarioFile);
+        String uncovered = scenario == null ? null : PackageCoverage.refusal(aJob, rule, scenario);
+        if (uncovered != null)
+        {
+            return RunReport.stopped("FAIL", REPORTED_ABSENT, uncovered, diagnostics, millis(t0),
+                    "inline");
+        }
         RunEnvironment env = new RunEnvironment(store(aJob.storePath()),
                 aJob.dictionariesDir() == null ? null : Path.of(aJob.dictionariesDir()), sidecars);
         ScenarioRunResult result = ScenarioRunner.runText(rule, aJob.cdtText(), scenarioFile, env,
                 null);
-        RuleTestScenario scenario = parseQuietly(aJob.cdtText(), sidecars, scenarioFile);
         return toReport(rule, scenario, aJob.cdtText(), result, aJob.engineVersion(), diagnostics,
                 millis(t0));
     }
