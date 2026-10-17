@@ -181,6 +181,20 @@ class EngineApiTest
                 dsExists.path("summary").asString(), "the help text of the branch's functions.md");
         assertEquals("boolean", dsExists.path("returnType").asString());
         assertTrue(dsExists.path("signature").asString().startsWith("ds_exists("));
+        // RE2: the metadata accessors are listed too, their x / level positional only
+        JsonNode varLabel = null;
+        for (JsonNode f : list)
+        {
+            if ("var_label".equals(f.path("name").asString()))
+            {
+                varLabel = f;
+            }
+        }
+        assertTrue(varLabel != null, "var_label is listed though no registry function");
+        assertEquals("x", varLabel.path("parameters").path(0).path("name").asString());
+        assertTrue(varLabel.path("parameters").path(0).path("positionalOnly").asBoolean());
+        assertEquals("dataset", varLabel.path("parameters").path(2).path("name").asString());
+        assertFalse(varLabel.path("parameters").path(2).path("positionalOnly").asBoolean(true));
         mvc.perform(get("/api/engine/schema").session(s)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.properties.Core.description").value("The rule's identity."));
         mvc.perform(get("/api/engine/ct").param("codelist", TestStore.SEX_CODELIST).session(s))
@@ -218,6 +232,9 @@ class EngineApiTest
         mvc.perform(get("/api/search").param("function", "ds_exists").param("q", "ADSL").session(s))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.hits[0].id").value(RemoteRepo.RULE_A));
+        mvc.perform(get("/api/search").param("function", "var_label").session(s))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.hits[0].id").value(RemoteRepo.RULE_F));
         mvc.perform(get("/api/search").param("noScenarios", "true").session(s))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.hits[0].id").value(RemoteRepo.RULE_F));

@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -128,6 +129,27 @@ class CorpusAnalysisIndexTest
         assertEquals(List.of("EVENTS"), List.copyOf(c.classes()));
         assertFalse(c.hasScenarios());
         assertTrue(idx.corpusIndex().size() >= 4);
+    }
+
+
+    @Test
+    void aMetadataAccessorCallIsAFunctionOfTheRule() throws IOException
+    {
+        // RE2: var_label is compiled by ExprCompiler, not registered — the "uses function" search
+        // must still know it
+        MapSource source = corpus().put(CHECK_C,
+                CHECK_C_TEXT.replace("empty(--TERM) and var_exists(\"--DECOD\")",
+                        "var_label(\"AETERM\") == \"\" and var_exists(\"--DECOD\")"));
+        Access.View v = view(source, "h-accessor", Map.of());
+        CorpusAnalysisIndex.RuleSummary c = index.of(v).rules().get("CDISC-CG0001");
+        assertEquals(Set.of("var_label", "var_exists"), Set.copyOf(c.functions()));
+        assertEquals(List.of("CDISC-CG0001", RemoteRepo.RULE_F),
+                ids(index
+                        .search(v, "",
+                                new CorpusAnalysisIndex.Filter(null, null, "var_label", null, null,
+                                        null, false),
+                                100)),
+                "the fixture's FDA-SD1142 calls var_label too");
     }
 
 

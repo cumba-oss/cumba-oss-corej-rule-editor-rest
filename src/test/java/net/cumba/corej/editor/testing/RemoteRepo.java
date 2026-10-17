@@ -127,7 +127,7 @@ public final class RemoteRepo implements AutoCloseable
             Description: "Dataset size exceeds the limit."
             Check:
               expression: >-
-                dataset_size() > 5
+                dataset_size() > 5 and var_label("DOMAIN") != ""
             """), Map.entry(SCENARIO_A, """
             #!RuleTest
             #test CDISC-AD0001 expect=valid domain=ADSL

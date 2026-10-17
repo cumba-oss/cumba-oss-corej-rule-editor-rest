@@ -30,14 +30,13 @@ import net.cumba.corej.authoring.AuthoredRuleAssembler;
 import net.cumba.corej.authoring.AuthoredRuleAssembler.StandardVersion;
 import net.cumba.corej.authoring.CorpusIndex;
 import net.cumba.corej.authoring.RuleInsight;
-import net.cumba.corej.core.expr.eval.FunctionDescriptor;
-import net.cumba.corej.core.expr.eval.FunctionRegistry;
 import net.cumba.corej.core.metadata.store.MetadataStore;
 import net.cumba.corej.core.metadata.store.StoredClass;
 import net.cumba.corej.core.metadata.store.StoredDataset;
 import net.cumba.corej.core.metadata.store.StoredProduct;
 import net.cumba.corej.editor.engine.CorpusText;
 import net.cumba.corej.editor.engine.EngineStore;
+import net.cumba.corej.editor.engine.FunctionCatalogue;
 import net.cumba.corej.editor.engine.LruCache;
 import net.cumba.corej.editor.engine.PackageStandards;
 import net.cumba.corej.editor.git.ChangedFile;
@@ -234,12 +233,8 @@ public class CorpusAnalysisIndex
     {
         store = aStore;
         standards = aStandards;
-        Set<String> names = new LinkedHashSet<>();
-        for (FunctionDescriptor d : FunctionRegistry.all())
-        {
-            names.add(d.name());
-        }
-        functionNames = Set.copyOf(names);
+        // the registry's functions and the metadata accessors (RE2)
+        functionNames = FunctionCatalogue.callableNames();
     }
 
 
@@ -674,7 +669,10 @@ public class CorpusAnalysisIndex
     }
 
 
-    /** Every registry function named as a call anywhere in the check's text leaves. */
+    /**
+     * Every callable name (registry function or metadata accessor) called anywhere in the check's
+     * text leaves.
+     */
     Set<String> functionsOf(@Nullable JsonNode aCheck)
     {
         Set<String> out = new LinkedHashSet<>();
