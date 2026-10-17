@@ -166,7 +166,8 @@ public final class FunctionCatalogue
     /**
      * A metadata accessor: {@code x} (optional, positional), {@code level} (positional; required
      * unless the attribute has a DATA level, the default), {@code dataset=} and {@code stem=} where
-     * the compiler takes them; the guide's signature, else the guide's form built from the levels.
+     * the compiler takes them; the guide's signature, else the guide's form built from the scope
+     * and the levels ({@link #fallbackArguments}).
      */
     static FunctionInfo accessor(MetadataAttribute aAttribute, FunctionHelp.@Nullable Entry aEntry)
     {
@@ -193,8 +194,28 @@ public final class FunctionCatalogue
                 ? "BOOLEAN"
                 : "VALUE";
         String signature = aEntry != null && !aEntry.signature().isEmpty() ? aEntry.signature()
-                : name + (levelRequired ? "([x,] level)" : "([x,] [level])");
+                : name + fallbackArguments(aAttribute, levelRequired);
         return info(name, kind, signature, parameters, aEntry);
+    }
+
+
+    /**
+     * The guide's argument form: a level-less accessor needs its level; a VARIABLE accessor's one
+     * argument is the variable's name, a DATASET accessor's one argument is the level
+     * ({@code NameSlots.accessorNamePosition}), so there the name comes only with a level.
+     */
+    private static String fallbackArguments(MetadataAttribute aAttribute, boolean aLevelRequired)
+    {
+        String arguments = "([x,] [level])";
+        if (aLevelRequired)
+        {
+            arguments = "([x,] level)";
+        }
+        else if (aAttribute.scope() == MetadataAttribute.Scope.DATASET)
+        {
+            arguments = "([[x,] level])";
+        }
+        return arguments;
     }
 
 

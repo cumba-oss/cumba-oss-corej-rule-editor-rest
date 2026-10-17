@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import net.cumba.corej.core.expr.eval.FunctionDescriptor;
 import net.cumba.corej.core.expr.eval.FunctionRegistry;
 import net.cumba.corej.core.expr.eval.MetadataAttribute;
+import net.cumba.corej.core.expr.eval.MetadataLevel;
 import net.cumba.corej.editor.engine.FunctionCatalogue.FunctionInfo;
 import net.cumba.corej.editor.engine.FunctionCatalogue.FunctionParameter;
 import org.junit.jupiter.api.Test;
@@ -129,6 +130,28 @@ class FunctionCatalogueTest
             for (FunctionParameter p : all.get(d.name()).parameters())
             {
                 assertFalse(p.positionalOnly(), d.name() + "." + p.name());
+            }
+        }
+    }
+
+
+    @Test
+    void aDatasetAccessorsFallbackSignatureTakesTheNameOnlyWithALevel()
+    {
+        // one argument of a DATASET-scope accessor is its level (NameSlots.accessorNamePosition),
+        // so the name needs the level beside it: the guide's `ds_label([[x,] level])`
+        Map<String, FunctionInfo> all = byName(FunctionCatalogue.build(""));
+        assertEquals("ds_label([[x,] level])", all.get("ds_label").signature());
+        assertEquals("ds_name([[x,] level])", all.get("ds_name").signature());
+        assertEquals("ds_structure([x,] level)", all.get("ds_structure").signature(),
+                "no DATA level: the level is required");
+        for (MetadataAttribute a : MetadataAttribute.values())
+        {
+            if (a.scope() == MetadataAttribute.Scope.DATASET && a.supports(MetadataLevel.DATA)
+                    && FunctionRegistry.descriptor(a.functionName()) == null)
+            {
+                assertEquals(a.functionName() + "([[x,] level])",
+                        all.get(a.functionName()).signature());
             }
         }
     }
