@@ -706,6 +706,10 @@
                                 <mutationThreshold>${pitest.mutation.threshold}</mutationThreshold>
                                 <coverageThreshold>${pitest.coverage.threshold}</coverageThreshold>
                                 <testStrengthThreshold>${pitest.test.strength.threshold}</testStrengthThreshold>
+                                <!-- Compare the thresholds above against the score to two decimals (TS-Q2). Pitest's
+                                     default 0 compares the HALF_UP-rounded integer, so a score just below its floor
+                                     passed as if it met it. -->
+                                <thresholdPrecision>2</thresholdPrecision>
                                 <!--
                                     Mirror Surefire's projectBasedir / repoRoot system
                                     properties into the pitest minion JVMs. Pitest forks
