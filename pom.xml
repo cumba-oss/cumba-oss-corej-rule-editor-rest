@@ -242,9 +242,9 @@
         <pitest.coverage.threshold>0</pitest.coverage.threshold>
         <pitest.test.strength.threshold>0</pitest.test.strength.threshold>
 
-        <pitest.mutation.target>55</pitest.mutation.target>
-        <pitest.coverage.target>80</pitest.coverage.target>
-        <pitest.test.strength.target>0</pitest.test.strength.target>
+        <pitest.mutation.target>82</pitest.mutation.target>
+        <pitest.coverage.target>89</pitest.coverage.target>
+        <pitest.test.strength.target>87</pitest.test.strength.target>
 
         <pitest.failOnError>false</pitest.failOnError>
 
