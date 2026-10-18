@@ -42,6 +42,9 @@ public class EditorExceptionHandler extends ResponseEntityExceptionHandler
 
     private final @Nullable String workspaceRoot;
 
+    /**
+     * Creates the handler, scrubbing the configured workspace root from 5xx messages.
+     */
     @Autowired
     public EditorExceptionHandler(EditorProperties aProperties)
     {
@@ -55,6 +58,11 @@ public class EditorExceptionHandler extends ResponseEntityExceptionHandler
     }
 
 
+    /**
+     * An editor error: its status, its message as the detail, its {@code code} and its details as
+     * further properties. A 5xx is logged and its message has the workspace root replaced by
+     * {@code <workspaces>}.
+     */
     @ExceptionHandler(EditorException.class)
     public ResponseEntity<ProblemDetail> handleEditor(EditorException aException)
     {
@@ -71,6 +79,10 @@ public class EditorExceptionHandler extends ResponseEntityExceptionHandler
     }
 
 
+    /**
+     * An I/O failure: 500 {@code IO_FAILED} with a generic detail; the exception goes to the log
+     * only.
+     */
     @ExceptionHandler(
     {
             IOException.class, UncheckedIOException.class

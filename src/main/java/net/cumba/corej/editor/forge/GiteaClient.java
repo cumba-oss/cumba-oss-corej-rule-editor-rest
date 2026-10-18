@@ -15,6 +15,13 @@ import tools.jackson.databind.JsonNode;
 public final class GiteaClient extends HttpForgeClient
 {
 
+    /**
+     * A client of the API at {@code aApiUrl} (trailing slashes dropped) over a default HTTP client
+     * that never follows redirects.
+     *
+     * @throws IllegalArgumentException
+     *             when {@code aApiUrl} is blank
+     */
     public GiteaClient(String aApiUrl)
     {
         this(aApiUrl, defaultHttpClient());

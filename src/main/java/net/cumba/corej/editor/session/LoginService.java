@@ -59,6 +59,14 @@ public class LoginService
     private final SecurityContextHolderStrategy holder = SecurityContextHolder
             .getContextHolderStrategy();
 
+    /**
+     * Creates the service over the injected forge client, editor settings (the repository and its
+     * configured default branch), workspaces, security-context and CSRF token stores, and the
+     * post-login session lifetime {@code server.servlet.session.timeout} (default eight hours).
+     *
+     * @throws IllegalArgumentException
+     *             when the configured repository URL is refused
+     */
     public LoginService(ForgeClient aForge, EditorProperties aProperties,
             WorkspaceService aWorkspaces, SecurityContextRepository aContexts,
             CsrfTokenRepository aCsrfTokens,

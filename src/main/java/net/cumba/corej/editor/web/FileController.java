@@ -32,12 +32,26 @@ public class FileController
 
     private final Access access;
 
+    /**
+     * Creates the controller over the injected access gate.
+     */
     public FileController(Access aAccess)
     {
         access = aAccess;
     }
 
 
+    /**
+     * {@code GET /api/files?path=}: the entries of one directory level, sorted by name (empty for a
+     * directory that does not exist), with the branch and HEAD.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             400 {@code BAD_PATH} for a path outside the editable trees; 401 without a session
+     *             on an instance serving no anonymous reads; 503 {@code WORKSPACE_BUSY} when the
+     *             workspace lock did not come free in time
+     * @throws IOException
+     *             when the corpus cannot be read
+     */
     @GetMapping
     @Operation(summary = "List one directory level under the editable trees")
     public Dtos.Directory list(@AuthenticationPrincipal @Nullable SessionUser aUser,
@@ -50,6 +64,18 @@ public class FileController
     }
 
 
+    /**
+     * {@code GET /api/files/content?path=}: a file's content decoded as UTF-8, with its blob id,
+     * the branch and HEAD, from the session's working tree or the anonymous snapshot.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             400 {@code BAD_PATH} for a path outside the editable trees; 404 {@code NOT_FOUND}
+     *             when no regular file is there; 401 without a session on an instance serving no
+     *             anonymous reads; 503 {@code WORKSPACE_BUSY} when the workspace lock did not come
+     *             free in time
+     * @throws IOException
+     *             when the corpus cannot be read
+     */
     @GetMapping("/content")
     @Operation(summary = "A file's content (UTF-8) with its blob id, branch and HEAD")
     public Dtos.FileContent read(@AuthenticationPrincipal @Nullable SessionUser aUser,
@@ -66,6 +92,20 @@ public class FileController
     }
 
 
+    /**
+     * {@code PUT /api/files/content}: Save. Writes {@code content} (UTF-8) to {@code path} in the
+     * session's workspace when {@code branch} and {@code head} are still the workspace's and
+     * {@code blob} is still the file's ({@code null}: no file expected); answers the path, the new
+     * blob id, the branch and HEAD.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             403 {@code READ_ONLY} for a read-only session; 400 {@code BAD_REQUEST} when
+     *             {@code path} or {@code content} is missing; 400 {@code BAD_PATH} for a path
+     *             outside the editable trees; 409 {@code STALE} when branch, HEAD or blob moved on;
+     *             409 {@code DEFAULT_BRANCH} on the default branch; 503 {@code WORKSPACE_BUSY}
+     * @throws IOException
+     *             when the file cannot be written
+     */
     @PutMapping("/content")
     @Operation(summary = "Save: write a file's content if the client's blob is still current")
     public Dtos.Written write(@AuthenticationPrincipal SessionUser aUser,

@@ -30,6 +30,9 @@ public final class BuildInfo
     }
 
 
+    /**
+     * The identity of this build, read once when the class loads; never {@code null}.
+     */
     public static BuildInfo current()
     {
         return INSTANCE;

@@ -50,6 +50,13 @@ public class RepositoryController
 
     private final RepositoryCoordinates repository;
 
+    /**
+     * Creates the controller over the injected access gate and forge client and the configured
+     * repository.
+     *
+     * @throws IllegalArgumentException
+     *             when the configured repository URL is refused
+     */
     public RepositoryController(Access aAccess, ForgeClient aForge, EditorProperties aProperties)
     {
         access = aAccess;
@@ -58,6 +65,16 @@ public class RepositoryController
     }
 
 
+    /**
+     * {@code GET /api/status}: the current branch, HEAD, the default branch, whether the session is
+     * read-only, the uncommitted changes inside and outside the editable trees, and the branch's
+     * unpushed state.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             503 {@code WORKSPACE_BUSY}
+     * @throws IOException
+     *             when the workspace cannot be read or written
+     */
     @GetMapping("/status")
     @Operation(
             summary = "The dirty states the server tracks: uncommitted files and unpushed commits")
@@ -75,6 +92,17 @@ public class RepositoryController
     }
 
 
+    /**
+     * {@code GET /api/branches?fetch=}: the current branch, the default branch, HEAD and the local
+     * and remote branches; with {@code fetch=true} the remote-tracking refs are fetched and pruned
+     * first.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             502 {@code FORGE_UNAVAILABLE} when the fetch fails in transport; 503
+     *             {@code WORKSPACE_BUSY}
+     * @throws IOException
+     *             when the workspace cannot be read or written
+     */
     @GetMapping("/branches")
     @Operation(
             summary = "Local and remote branches; fetch=true refreshes (and prunes) from the remote first")
@@ -95,6 +123,19 @@ public class RepositoryController
     }
 
 
+    /**
+     * {@code POST /api/branches}: fetches, then creates {@code name} from the remote default branch
+     * and checks it out (untracked until the first push); answers the branches afterwards.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             403 {@code READ_ONLY}; 400 {@code BAD_REQUEST} for a missing or invalid name; 409
+     *             {@code STALE}; 409 {@code DEFAULT_BRANCH} for the default branch's name; 409
+     *             {@code DIRTY_TREE}; 409 {@code BRANCH_EXISTS} when a local or remote branch has
+     *             the name; 502 {@code FORGE_UNAVAILABLE} when the fetch fails in transport; 503
+     *             {@code WORKSPACE_BUSY}
+     * @throws IOException
+     *             when the workspace cannot be read or written
+     */
     @PostMapping("/branches")
     @Operation(
             summary = "Create a branch from the remote default branch and switch to it (clean tree required)")
@@ -114,6 +155,18 @@ public class RepositoryController
     }
 
 
+    /**
+     * {@code POST /api/branches/switch}: checks out a local branch, or a remote one as a new
+     * tracking local branch, when the client's {@code {branch, head}} still hold and the tree is
+     * clean; answers the branches afterwards. Open to a read-only session too.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             400 {@code BAD_REQUEST} for a missing or invalid name; 409 {@code STALE}; 409
+     *             {@code DIRTY_TREE}; 404 {@code NOT_FOUND} for an unknown branch; 503
+     *             {@code WORKSPACE_BUSY}
+     * @throws IOException
+     *             when the workspace cannot be read or written
+     */
     @PostMapping("/branches/switch")
     @Operation(summary = "Check out a local or remote branch (clean tree required)")
     public Dtos.Branches switchTo(@AuthenticationPrincipal SessionUser aUser,
@@ -131,6 +184,18 @@ public class RepositoryController
     }
 
 
+    /**
+     * {@code POST /api/branches/delete}: deletes a local branch that holds nothing unpushed, with
+     * its tracking configuration; answers the branches afterwards. Unlike the other mutating
+     * endpoints it checks neither the session's mode nor the client's {@code {branch, head}}.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             400 {@code BAD_REQUEST} for a missing or invalid name; 409 {@code CURRENT_BRANCH}
+     *             for the checked-out branch; 404 {@code NOT_FOUND} without such a local branch;
+     *             409 {@code UNPUSHED}; 503 {@code WORKSPACE_BUSY}
+     * @throws IOException
+     *             when the workspace cannot be read or written
+     */
     @PostMapping("/branches/delete")
     @Operation(
             summary = "Delete a local branch that holds nothing unpushed (a merged, pruned branch)")
@@ -148,6 +213,18 @@ public class RepositoryController
     }
 
 
+    /**
+     * {@code POST /api/commit}: stages every saved change under the editable trees and commits it
+     * with the stripped {@code message} as the session user, hooks off; answers the commit, the
+     * branch and HEAD.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             403 {@code READ_ONLY}; 400 {@code BAD_REQUEST} for a missing or blank message;
+     *             409 {@code STALE}; 409 {@code DEFAULT_BRANCH}; 409 {@code NOTHING_TO_COMMIT}; 503
+     *             {@code WORKSPACE_BUSY}
+     * @throws IOException
+     *             when the workspace cannot be read or written
+     */
     @PostMapping("/commit")
     @Operation(
             summary = "Stage every saved change under the editable trees and commit it (hooks off)")
@@ -169,6 +246,19 @@ public class RepositoryController
     }
 
 
+    /**
+     * {@code POST /api/discard}: discards every uncommitted change under the editable trees
+     * (tracked files restored from HEAD, new ones deleted) when {@code paths} equals the current
+     * set of changed paths; answers the discarded changes, the branch and HEAD.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             403 {@code READ_ONLY}; 400 {@code BAD_REQUEST} without {@code paths}; 409
+     *             {@code STALE} when branch or HEAD moved on, or with the current {@code paths}
+     *             when the confirmed set is not the current one; 400 {@code BAD_PATH} on a symlink
+     *             or an escape; 503 {@code WORKSPACE_BUSY}
+     * @throws IOException
+     *             when the workspace cannot be read or written
+     */
     @PostMapping("/discard")
     @Operation(
             summary = "Discard every saved, uncommitted change under the editable trees: restore tracked files from HEAD, delete new ones (the confirmed paths must be the current ones)")
@@ -191,6 +281,17 @@ public class RepositoryController
     }
 
 
+    /**
+     * {@code POST /api/push}: pushes the current branch, never forced, and answers the push outcome
+     * with the forge's create-pull-request link against the default branch.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             403 {@code READ_ONLY}; 409 {@code STALE}; 409 {@code DEFAULT_BRANCH}; 409
+     *             {@code NON_FAST_FORWARD}; 502 {@code FORGE_UNAVAILABLE} on a transport failure;
+     *             503 {@code WORKSPACE_BUSY}
+     * @throws IOException
+     *             when the workspace cannot be read or written
+     */
     @PostMapping("/push")
     @Operation(
             summary = "Push the current branch, never forced; answers the create-pull-request link")
@@ -209,6 +310,19 @@ public class RepositoryController
     }
 
 
+    /**
+     * {@code POST /api/branches/update-from-default}: fetches and merges the remote default branch
+     * into the current branch; a conflict or failure resets to the pre-merge HEAD. Answers the
+     * merge outcome, the branch and HEAD.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             403 {@code READ_ONLY}; 409 {@code STALE}; 409 {@code DEFAULT_BRANCH} on the
+     *             default branch; 409 {@code DIRTY_TREE}; 409 {@code MERGE_CONFLICT}; 502
+     *             {@code FORGE_UNAVAILABLE} when the fetch fails in transport; 503
+     *             {@code WORKSPACE_BUSY}
+     * @throws IOException
+     *             when the workspace cannot be read or written
+     */
     @PostMapping("/branches/update-from-default")
     @Operation(
             summary = "Fetch and merge the remote default branch into the current branch (clean tree; conflicts abort)")
@@ -226,6 +340,19 @@ public class RepositoryController
     }
 
 
+    /**
+     * {@code POST /api/branches/update-from-remote}: fetches and merges the remote counterpart of
+     * the current branch into it (after a non-fast-forward push); a conflict or failure resets to
+     * the pre-merge HEAD. Answers the merge outcome, the branch and HEAD.
+     *
+     * @throws net.cumba.corej.editor.error.EditorException
+     *             403 {@code READ_ONLY}; 409 {@code STALE}; 409 {@code DEFAULT_BRANCH} on the
+     *             default branch; 409 {@code DIRTY_TREE}; 404 {@code NOT_FOUND} without a remote
+     *             counterpart; 409 {@code MERGE_CONFLICT}; 502 {@code FORGE_UNAVAILABLE} when the
+     *             fetch fails in transport; 503 {@code WORKSPACE_BUSY}
+     * @throws IOException
+     *             when the workspace cannot be read or written
+     */
     @PostMapping("/branches/update-from-remote")
     @Operation(
             summary = "Fetch and merge the remote counterpart of the current branch (after a non-fast-forward push)")

@@ -24,6 +24,10 @@ public final class SnapshotSource implements CorpusSource
 
     private final ObjectId commit;
 
+    /**
+     * A source reading the tree of {@code aCommit} from {@code aRepository}'s object database. The
+     * repository stays the caller's: this source never closes it.
+     */
     public SnapshotSource(Repository aRepository, ObjectId aCommit)
     {
         repository = aRepository;

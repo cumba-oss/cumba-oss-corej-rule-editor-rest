@@ -40,6 +40,13 @@ public class InfoController
 
     private final int maxBufferBytes;
 
+    /**
+     * Creates the controller; the repository, forge type, run timeout and buffer limit are read
+     * from the settings once.
+     *
+     * @throws IllegalArgumentException
+     *             when the configured repository URL is refused
+     */
     public InfoController(EditorProperties aProperties, AnonymousClone aAnonymous,
             EngineStore aStore, RunService aRuns)
     {
@@ -53,6 +60,12 @@ public class InfoController
     }
 
 
+    /**
+     * {@code GET /api/info}, open to everyone: the service name, build version and commit, the
+     * bound repository (URL, owner, name, forge type), whether anonymous reads are served, and the
+     * engine's state (version, language level, store availability, format and reason, run timeout,
+     * buffer limit, seed state). The store's facts come from one consistent status read.
+     */
     @GetMapping
     @Operation(summary = "Service name, build version and the bound repository")
     public Dtos.ServiceInfo info()

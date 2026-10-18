@@ -115,6 +115,11 @@ public final class CdtService
     }
 
 
+    /**
+     * Parses a {@code .cdt} buffer into its dataset blocks and prelude directives. A text the
+     * parser refuses is not an error: it yields no datasets and the parser's message as
+     * {@code error}; the directives are read in either case.
+     */
     public static Parsed parse(String aText)
     {
         List<Directive> directives = directives(aText);

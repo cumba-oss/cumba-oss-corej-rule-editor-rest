@@ -31,6 +31,10 @@ public final class FakeForgeServer implements AutoCloseable
     public record Seen(String method, String path, Map<String, List<String>> headers)
     {
 
+        /**
+         * The first value of the header recorded under exactly {@code aName}, else the empty
+         * string. The lookup is case-sensitive on the names as the JDK server normalised them.
+         */
         public String header(String aName)
         {
             List<String> v = headers.get(aName);
@@ -44,6 +48,13 @@ public final class FakeForgeServer implements AutoCloseable
 
     private final List<Seen> seen = new ArrayList<>();
 
+    /**
+     * Starts the server on an ephemeral port of the loopback address; every path is 404 until
+     * routed. {@link #close()} stops it.
+     *
+     * @throws IOException
+     *             when the server cannot bind
+     */
     public FakeForgeServer() throws IOException
     {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);

@@ -17,12 +17,19 @@ public final class MapSource implements CorpusSource
 
     private final Map<String, byte[]> files = new LinkedHashMap<>();
 
+    /**
+     * A source holding a copy of {@code aFiles} (path to text), each text stored as UTF-8 bytes.
+     */
     public MapSource(Map<String, String> aFiles)
     {
         aFiles.forEach((p, t) -> files.put(p, t.getBytes(StandardCharsets.UTF_8)));
     }
 
 
+    /**
+     * Adds or replaces the file at {@code aPath} with the UTF-8 bytes of {@code aText}; answers
+     * this source for chaining.
+     */
     public MapSource put(String aPath, String aText)
     {
         files.put(aPath, aText.getBytes(StandardCharsets.UTF_8));
@@ -30,6 +37,9 @@ public final class MapSource implements CorpusSource
     }
 
 
+    /**
+     * Removes the file at {@code aPath}, if any; answers this source for chaining.
+     */
     public MapSource remove(String aPath)
     {
         files.remove(aPath);

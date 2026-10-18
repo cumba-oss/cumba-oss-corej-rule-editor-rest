@@ -44,6 +44,16 @@ public final class WorkspaceService
 
     private final Map<Long, Object> creation = new ConcurrentHashMap<>();
 
+    /**
+     * Serves workspaces under {@code editor.workspace-root}, cloned from the configured repository,
+     * with the configured hooks directory and git timeout. The hooks directory is created when
+     * missing.
+     *
+     * @throws IOException
+     *             when the hooks directory cannot be created or listed, or is not empty
+     * @throws IllegalArgumentException
+     *             when the configured repository URL is refused
+     */
     @Autowired
     public WorkspaceService(EditorProperties aProperties) throws IOException
     {
@@ -276,6 +286,9 @@ public final class WorkspaceService
     }
 
 
+    /**
+     * Closes every open workspace and forgets them, at shutdown; the directories stay on disk.
+     */
     @PreDestroy
     public void closeAll()
     {

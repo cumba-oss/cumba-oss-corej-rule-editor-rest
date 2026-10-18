@@ -251,6 +251,9 @@ public final class Workspace implements AutoCloseable
     }
 
 
+    /**
+     * The workspace's directory: the clone's working tree root.
+     */
     public Path directory()
     {
         return dir;
@@ -358,6 +361,13 @@ public final class Workspace implements AutoCloseable
     // ---- state ---------------------------------------------------------------------------
 
 
+    /**
+     * The short name of the branch HEAD points to, as JGit reads it (a detached HEAD reads as its
+     * commit id).
+     *
+     * @throws IOException
+     *             when the repository cannot be read or has no HEAD
+     */
     public String currentBranch() throws IOException
     {
         String b = repo.getBranch();
@@ -369,6 +379,12 @@ public final class Workspace implements AutoCloseable
     }
 
 
+    /**
+     * The commit HEAD resolves to.
+     *
+     * @throws IOException
+     *             when the repository cannot be read or has no HEAD commit
+     */
     public ObjectId head() throws IOException
     {
         ObjectId id = repo.resolve(Constants.HEAD);

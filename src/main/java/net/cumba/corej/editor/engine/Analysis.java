@@ -152,6 +152,9 @@ public record Analysis(String coreId, boolean loaded, boolean parked, List<Diagn
         }
 
 
+        /**
+         * A scope naming the given product keys with nothing missing, no dataset and no variable.
+         */
         public static Scope empty(List<String> aProducts)
         {
             return new Scope(aProducts, List.of(), List.of(), List.of());

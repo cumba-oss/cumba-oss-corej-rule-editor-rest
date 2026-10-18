@@ -40,6 +40,11 @@ public final class FakeForge implements ForgeClient
 
     private final AtomicInteger receivePackProbes = new AtomicInteger();
 
+    /**
+     * A forge knowing {@link #WRITE_TOKEN} (the writer, push rights, pushable), {@link #READ_TOKEN}
+     * (the reader, pull only) and {@link #ROLE_ONLY_TOKEN} (the writer, push rights, not pushable);
+     * the repository is not anonymously readable.
+     */
     public FakeForge()
     {
         RepositoryAccess push = new RepositoryAccess(true, true, RemoteRepo.DEFAULT_BRANCH, true);
@@ -50,6 +55,9 @@ public final class FakeForge implements ForgeClient
     }
 
 
+    /**
+     * Adds or replaces what {@code aToken} is allowed; answers this forge for chaining.
+     */
     public FakeForge grant(String aToken, Grant aGrant)
     {
         grants.put(aToken, aGrant);

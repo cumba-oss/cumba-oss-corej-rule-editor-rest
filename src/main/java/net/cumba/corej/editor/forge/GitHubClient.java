@@ -16,6 +16,13 @@ import tools.jackson.databind.JsonNode;
 public final class GitHubClient extends HttpForgeClient
 {
 
+    /**
+     * A client of the API at {@code aApiUrl} (trailing slashes dropped) over a default HTTP client
+     * that never follows redirects.
+     *
+     * @throws IllegalArgumentException
+     *             when {@code aApiUrl} is blank
+     */
     public GitHubClient(String aApiUrl)
     {
         this(aApiUrl, defaultHttpClient());

@@ -77,6 +77,10 @@ public class RuleAnalyser
     {
     }
 
+    /**
+     * Creates the analyser over the injected engine store (scope universe, completion) and the
+     * package standards reader.
+     */
     public RuleAnalyser(EngineStore aStore, PackageStandards aStandards)
     {
         store = aStore;

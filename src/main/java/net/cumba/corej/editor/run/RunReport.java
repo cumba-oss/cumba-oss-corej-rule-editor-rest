@@ -174,6 +174,10 @@ public record RunReport(String outcome, String code, String detail, ScopeGate sc
     }
 
 
+    /**
+     * A copy of this report whose run duration and worker kind are the given ones; every other
+     * component is kept.
+     */
     public RunReport withTiming(long aDurationMs, String aWorker)
     {
         return new RunReport(outcome, code, detail, scopeGate, evaluation, skip, verdict, locations,

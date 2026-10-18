@@ -76,6 +76,10 @@ public class SecurityConfig
             "/api/analyse", "/api/cdt/parse", "/api/cdt/splice", "/api/cdt/expectations", "/api/run"
     };
 
+    /**
+     * Keeps the security context in the HTTP session, so a login authenticates the session's later
+     * requests.
+     */
     @Bean
     public SecurityContextRepository securityContextRepository()
     {
@@ -125,6 +129,31 @@ public class SecurityConfig
     }
 
 
+    /**
+     * The editor's single filter chain: session-bound CSRF, the {@code editor.cors.allowed-origins}
+     * CORS policy, the session-stored security context, session-id rotation on login, no form
+     * login, basic auth or logout endpoint, and no HSTS header (the TLS proxy owns it). Access:
+     * {@code /api/info}, {@code /api/session/csrf}, the OpenAPI document and Swagger UI GETs and
+     * {@code POST /api/session/login} are open; {@code READ_GETS} / {@code READ_POSTS} need a
+     * session or the served anonymous snapshot; every other {@code /api/**} needs a session;
+     * anything else is open. Refusals answer {@code application/problem+json}: 401
+     * {@code UNAUTHENTICATED}, 403 {@code CSRF} for a missing or invalid token, 403
+     * {@code FORBIDDEN} otherwise.
+     *
+     * @param aHttp
+     *            the builder being configured
+     * @param aContexts
+     *            where the security context is stored
+     * @param aCsrfTokens
+     *            the CSRF token store
+     * @param aProperties
+     *            the editor settings supplying the CORS origins
+     * @param aAnonymous
+     *            the anonymous snapshot whose availability opens the reads
+     * @return the built chain
+     * @throws Exception
+     *             as {@code HttpSecurity} configuration and {@code build()} declare
+     */
     @Bean
     public SecurityFilterChain editorSecurity(HttpSecurity aHttp,
             SecurityContextRepository aContexts, CsrfTokenRepository aCsrfTokens,

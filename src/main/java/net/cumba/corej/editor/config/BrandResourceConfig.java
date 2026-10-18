@@ -61,6 +61,15 @@ public final class BrandResourceConfig implements WebMvcConfigurer
 
     private final @Nullable String location;
 
+    /**
+     * Binds the brand from {@code editor.brand} and resolves where {@code /brand/**} is served
+     * from.
+     *
+     * @throws IllegalStateException
+     *             when {@code editor.brand} itself carries a value, or (for a build bundling the
+     *             SPA) when the brand name is invalid or names no brand in the external directory
+     *             or among the packaged ones
+     */
     @Autowired
     public BrandResourceConfig(EditorProperties aProperties, ResourceLoader aLoader,
             Environment aEnvironment)

@@ -75,6 +75,12 @@ public final class ClientAddress
 
     private final List<Block> trusted;
 
+    /**
+     * Reads {@code editor.trusted-proxies}: IP literals or CIDR blocks.
+     *
+     * @throws IllegalArgumentException
+     *             when an entry is not an IP literal or a valid CIDR block, failing the start
+     */
     @Autowired
     public ClientAddress(EditorProperties aProperties)
     {

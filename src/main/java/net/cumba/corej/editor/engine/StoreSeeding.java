@@ -235,6 +235,10 @@ public class StoreSeeding
 
     private volatile @Nullable CompletableFuture<Void> running;
 
+    /**
+     * Creates the seeding over the injected store it fills, the {@code editor.store.seed} settings
+     * and the seed source; nothing starts before {@link #onReady()}.
+     */
     public StoreSeeding(EngineStore aStore, EditorProperties aProperties, StoreSeedSource aSource)
     {
         store = aStore;

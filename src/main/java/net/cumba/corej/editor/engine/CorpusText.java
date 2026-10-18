@@ -41,6 +41,13 @@ public final class CorpusText
     }
 
 
+    /**
+     * A corpus file's text, decoded as UTF-8; empty when the source has no regular file at the
+     * path.
+     *
+     * @throws IOException
+     *             when the source cannot read it
+     */
     public static Optional<String> read(CorpusSource aSource, String aPath) throws IOException
     {
         return aSource.read(aPath).map(b -> new String(b, StandardCharsets.UTF_8));

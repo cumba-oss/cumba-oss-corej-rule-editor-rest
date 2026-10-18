@@ -112,6 +112,14 @@ public final class RunService
 
     private final @Nullable String engineVersion;
 
+    /**
+     * Creates the service from {@code editor.run}: the signed-in and the anonymous worker pools (at
+     * least one worker each, a negative queue read as none) and the anonymous runs-per-minute
+     * limit. Creates the runs' scratch directory under the workspace root.
+     *
+     * @throws IOException
+     *             when the scratch directory cannot be created
+     */
     public RunService(EditorProperties aProperties, EngineStore aStore, PackageStandards aStandards,
             WorkspaceService aWorkspaces)
         throws IOException
@@ -145,6 +153,10 @@ public final class RunService
     }
 
 
+    /**
+     * The engine's version as its jar declares it, read once at construction; {@code null} when it
+     * cannot be read.
+     */
     public @Nullable String engineVersionOrNull()
     {
         return engineVersion;

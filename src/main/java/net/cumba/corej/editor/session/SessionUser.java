@@ -25,6 +25,9 @@ public record SessionUser(long id, String login, String name, String email, Acce
         String defaultBranch)
 {
 
+    /**
+     * Whether the login probe granted edit mode (the token may push).
+     */
     public boolean canWrite()
     {
         return mode == AccessMode.EDIT;

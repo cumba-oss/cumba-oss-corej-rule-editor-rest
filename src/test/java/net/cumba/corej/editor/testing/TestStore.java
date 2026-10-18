@@ -59,6 +59,12 @@ public final class TestStore
     }
 
 
+    /**
+     * Writes the fixture store to {@code aFile} with the provenance reference {@code TestStore}.
+     *
+     * @throws IOException
+     *             when the file cannot be written
+     */
     public static void write(Path aFile) throws IOException
     {
         write(aFile, "TestStore");

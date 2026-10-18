@@ -37,6 +37,13 @@ public final class PackageStandards implements AutoCloseable
 
     private final Path scratch;
 
+    /**
+     * Creates the server-owned temporary directory the branch files are materialised under;
+     * {@link #close()} removes it.
+     *
+     * @throws IOException
+     *             when the temporary directory cannot be created
+     */
     public PackageStandards() throws IOException
     {
         scratch = Files.createTempDirectory("rule-editor-standards-");

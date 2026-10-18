@@ -24,6 +24,9 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class RuleEditorApplication
 {
 
+    /**
+     * Starts the editor's Spring Boot application with the command-line arguments.
+     */
     public static void main(String[] args)
     {
         SpringApplication.run(RuleEditorApplication.class, args);

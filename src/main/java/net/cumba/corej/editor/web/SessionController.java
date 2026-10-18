@@ -49,6 +49,11 @@ public class SessionController
 
     private final ClientAddress clients;
 
+    /**
+     * Creates the controller over the injected login service and client-address keying; the login
+     * limit per client and minute and the pre-login session lifetime (at least one second) come
+     * from {@code editor.limits}.
+     */
     public SessionController(LoginService aLogins, EditorProperties aProperties,
             ClientAddress aClients)
     {
@@ -62,6 +67,14 @@ public class SessionController
     }
 
 
+    /**
+     * {@code GET /api/session/csrf}, open to everyone: the CSRF header name, parameter name and
+     * token. Reading the token creates the session when there is none; a session without a login is
+     * cut to {@code editor.limits.pre-login-session-timeout}.
+     *
+     * @throws EditorException
+     *             502 {@code FORGE_UNAVAILABLE} when CSRF protection is not active
+     */
     @GetMapping("/csrf")
     @Operation(summary = "The CSRF token to send as X-CSRF-TOKEN on every mutating request, "
             + "the login included; re-fetch after login and after logout")
@@ -84,6 +97,17 @@ public class SessionController
     }
 
 
+    /**
+     * {@code POST /api/session/login}: probes the forge with {@code login} and {@code token} (both
+     * stripped), opens the session (edit mode needs push rights and a pushable token, else
+     * read-only), rotates the session id and the CSRF token, and prepares the workspace; answers
+     * the session's identity and mode.
+     *
+     * @throws EditorException
+     *             429 {@code RATE_LIMITED} beyond {@code editor.limits.logins-per-minute} per
+     *             client (0 or less: no limit); 400 {@code BAD_REQUEST} for a missing or blank
+     *             login or token; 401 {@code FORGE_REFUSED}; 502 {@code FORGE_UNAVAILABLE}
+     */
     @PostMapping("/login")
     @Operation(summary = "Probe the forge with a personal access token and open a session; "
             + "the token decides the mode (edit needs push rights AND a pushable token); "
@@ -108,6 +132,12 @@ public class SessionController
     }
 
 
+    /**
+     * {@code GET /api/session}: the session user's id, login, name, email, mode and default branch.
+     *
+     * @throws EditorException
+     *             401 {@code UNAUTHENTICATED} without a session
+     */
     @GetMapping
     @Operation(summary = "The current session's identity and mode (401 without a session)")
     public Dtos.SessionInfo current(@AuthenticationPrincipal @Nullable SessionUser aUser)
@@ -120,6 +150,9 @@ public class SessionController
     }
 
 
+    /**
+     * {@code POST /api/session/logout}: drops the session and the token it holds; answers 204.
+     */
     @PostMapping("/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(summary = "Drop the session and its token")

@@ -35,6 +35,10 @@ public class WorkspaceRetention
 
     private final Duration retention;
 
+    /**
+     * A sweep over the injected workspaces with the retention of
+     * {@code editor.workspace.retention-days}.
+     */
     @Autowired
     public WorkspaceRetention(WorkspaceService aWorkspaces, EditorProperties aProperties)
     {
@@ -68,6 +72,11 @@ public class WorkspaceRetention
         }
     }
 
+    /**
+     * The periodic {@link #sweep(Instant)} as of now, every
+     * {@code editor.workspace.retention-interval} (default six hours) after the previous one ended;
+     * it logs the outcome, and an I/O failure of the sweep is logged, never thrown.
+     */
     @Scheduled(fixedDelayString = "${editor.workspace.retention-interval:PT6H}",
             initialDelayString = "${editor.workspace.retention-interval:PT6H}")
     public void scheduledSweep()

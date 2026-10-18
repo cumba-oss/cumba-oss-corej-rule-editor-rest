@@ -26,12 +26,20 @@ public class EditorException extends RuntimeException
 
     private final transient Map<String, Object> details;
 
+    /**
+     * An error answered with {@code aStatus}, the stable {@code aCode} and the message, without
+     * details.
+     */
     public EditorException(HttpStatus aStatus, String aCode, String aMessage)
     {
         this(aStatus, aCode, aMessage, Map.of());
     }
 
 
+    /**
+     * An error answered with {@code aStatus}, the stable {@code aCode}, the message and extra
+     * problem properties; the details are copied, keeping their order.
+     */
     public EditorException(HttpStatus aStatus, String aCode, String aMessage,
             Map<String, Object> aDetails)
     {

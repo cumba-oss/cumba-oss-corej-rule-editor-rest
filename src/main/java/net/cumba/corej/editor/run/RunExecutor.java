@@ -67,6 +67,14 @@ public final class RunExecutor
     }
 
 
+    /**
+     * Judges the job's rule buffer against its scenario text. A run that cannot start is a
+     * {@code FAIL} report with the rule's diagnostics and a code: {@code PARKED} (a parked rule),
+     * {@code RULE_ERRORS} (the rule does not load), {@code PARSE} (the scenario's blocks do not
+     * parse), {@code SIDECAR} (the sidecar tree cannot be opened) or {@code REPORTED_ABSENT} (a
+     * {@code #reported-absent} name the package does not report); otherwise the report is the
+     * scenario runner's verdict with its results, findings and proposed expectations.
+     */
     public static RunReport execute(RunJob aJob)
     {
         long t0 = System.nanoTime();

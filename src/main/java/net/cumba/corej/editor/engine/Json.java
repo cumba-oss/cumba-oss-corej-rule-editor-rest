@@ -20,24 +20,40 @@ public final class Json
     }
 
 
+    /**
+     * Copies a Jackson 2 node (the engine's) into a Jackson 3 tree (the web layer's) through its
+     * JSON text; the result shares nothing with the argument.
+     */
     public static JsonNode toJackson3(com.fasterxml.jackson.databind.JsonNode aNode)
     {
         return JSON3.readTree(aNode.toString());
     }
 
 
+    /**
+     * Parses JSON text into a Jackson 3 tree; malformed text surfaces as Jackson 3's unchecked
+     * {@code JacksonException}.
+     */
     public static JsonNode parse(String aJson)
     {
         return JSON3.readTree(aJson);
     }
 
 
+    /**
+     * The value serialised to JSON text with Jackson 3; a value it cannot serialise surfaces as
+     * Jackson 3's unchecked {@code JacksonException}.
+     */
     public static String write(Object aValue)
     {
         return JSON3.writeValueAsString(aValue);
     }
 
 
+    /**
+     * Binds JSON text to {@code aType} with Jackson 3; malformed or mismatched input surfaces as
+     * Jackson 3's unchecked {@code JacksonException}.
+     */
     public static <T> T read(String aJson, Class<T> aType)
     {
         return JSON3.readValue(aJson, aType);

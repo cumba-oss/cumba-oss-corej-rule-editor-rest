@@ -236,6 +236,9 @@ public final class RemoteRepo implements AutoCloseable
     }
 
 
+    /**
+     * The directory of the bare repository the editor clones from and pushes to.
+     */
     public Path bareDir()
     {
         return bare;
@@ -249,6 +252,9 @@ public final class RemoteRepo implements AutoCloseable
     }
 
 
+    /**
+     * The directory of the seed clone, the colleague's working tree.
+     */
     public Path seedDir()
     {
         return seed;

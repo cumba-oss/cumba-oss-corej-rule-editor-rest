@@ -115,6 +115,10 @@ public final class EngineStore implements AutoCloseable
 
     private volatile State state;
 
+    /**
+     * Opens the store file resolved from {@code editor.metadata-store}, else the engine's
+     * environment variable, else its system property.
+     */
     @Autowired
     public EngineStore(EditorProperties aProperties)
     {
@@ -122,6 +126,13 @@ public final class EngineStore implements AutoCloseable
     }
 
 
+    /**
+     * Opens the store at {@code aPath} as generation 0. A missing, refused or unreadable one (or a
+     * {@code null} path) leaves the instance without a store and records the reason.
+     *
+     * @param aPath
+     *            the store file, {@code null} when none is configured
+     */
     public EngineStore(@Nullable Path aPath)
     {
         path = aPath;
@@ -256,6 +267,10 @@ public final class EngineStore implements AutoCloseable
     }
 
 
+    /**
+     * Whether a store is open right now; it may open in between two calls, so a request that also
+     * needs the store or the status takes {@link #store()} or {@link #status()} once instead.
+     */
     public boolean available()
     {
         return state.store() != null;

@@ -22,6 +22,9 @@ public record WorkTreeStatus(List<ChangedFile> allowed, List<ChangedFile> ignore
     }
 
 
+    /**
+     * Whether nothing is changed, inside or outside the editable trees.
+     */
     public boolean isClean()
     {
         return allowed.isEmpty() && ignored.isEmpty();

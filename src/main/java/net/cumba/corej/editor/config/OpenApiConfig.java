@@ -20,6 +20,10 @@ public class OpenApiConfig
 
     public static final String TITLE = "corej CDISC Rule Editor API";
 
+    /**
+     * The OpenAPI document's top-level info: {@link #TITLE}, {@link #API_VERSION}, a description of
+     * the API's workspace and stale-refusal model, and the licence name.
+     */
     @Bean
     public OpenAPI ruleEditorOpenApi()
     {

@@ -46,6 +46,11 @@ public class CorpusController
 
     private final int anonymousMaxResults;
 
+    /**
+     * Creates the controller over the injected access gate, corpus index and client-address keying;
+     * the anonymous search limit per minute and the anonymous result cap (at least one) come from
+     * {@code editor.anonymous}.
+     */
     public CorpusController(Access aAccess, CorpusAnalysisIndex aIndex,
             EditorProperties aProperties, ClientAddress aClients)
     {
@@ -58,6 +63,17 @@ public class CorpusController
     }
 
 
+    /**
+     * {@code GET /api/explorer}: the families and their rules with the uncommitted-change markers,
+     * the branch, HEAD, whether the view is the anonymous snapshot, and the corpus's declared
+     * language level.
+     *
+     * @throws EditorException
+     *             401 without a session on an instance serving no anonymous reads; 503
+     *             {@code WORKSPACE_BUSY} when the workspace lock did not come free in time
+     * @throws IOException
+     *             when the corpus cannot be read
+     */
     @GetMapping("/explorer")
     @Operation(summary = "Families and their rules, with NEW / MODIFIED markers from git status")
     public Dtos.ExplorerTree explorer(@AuthenticationPrincipal @Nullable SessionUser aUser,
@@ -71,6 +87,22 @@ public class CorpusController
     }
 
 
+    /**
+     * {@code GET /api/search}: the rules matching the free text {@code q} and every filter given,
+     * over the session's working tree or the anonymous snapshot. Without a filter the text alone is
+     * searched; with one, the corpus index is prepared under the workspace lock and searched
+     * outside it. The hit count is clamped to {@code limit} within the search's own bounds; an
+     * anonymous client is capped further at {@code editor.anonymous.max-search-results}. The answer
+     * names the branch and HEAD searched, the hits, the total and whether the hits were truncated.
+     *
+     * @throws EditorException
+     *             429 {@code RATE_LIMITED} when an anonymous client exceeded
+     *             {@code editor.anonymous.searches-per-minute}; 401 without a session on an
+     *             instance serving no anonymous reads; 503 {@code WORKSPACE_BUSY} when the
+     *             workspace lock did not come free in time
+     * @throws IOException
+     *             when the corpus cannot be read
+     */
     @GetMapping("/search")
     @Operation(summary = "Free text over check and docs YAML (words ANDed, quotes make a phrase),"
             + " plus the semantic filters: mentions a variable (--X resolved through the scope),"

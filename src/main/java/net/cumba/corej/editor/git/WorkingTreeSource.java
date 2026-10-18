@@ -16,6 +16,10 @@ public final class WorkingTreeSource implements CorpusSource
 
     private final Path root;
 
+    /**
+     * A source over the working tree at {@code aRoot}; every path is checked against it on each
+     * access.
+     */
     public WorkingTreeSource(Path aRoot)
     {
         root = aRoot;

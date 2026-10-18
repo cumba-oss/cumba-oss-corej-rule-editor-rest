@@ -95,6 +95,9 @@ public class CorpusAnalysisIndex
             @Nullable String version, boolean noScenarios)
     {
 
+        /**
+         * Whether no filter is set: every string blank or {@code null} and {@code noScenarios} off.
+         */
         public boolean isEmpty()
         {
             return blank(variable) && blank(scope) && blank(function) && blank(status)
@@ -229,6 +232,10 @@ public class CorpusAnalysisIndex
 
     private final AtomicInteger summarised = new AtomicInteger();
 
+    /**
+     * Creates the index over the injected engine store and package standards; the callable function
+     * names are taken once, from the engine's function catalogue.
+     */
     public CorpusAnalysisIndex(EngineStore aStore, PackageStandards aStandards)
     {
         store = aStore;
@@ -506,6 +513,12 @@ public class CorpusAnalysisIndex
     }
 
 
+    /**
+     * The lower-case hex SHA-1 of {@code aBytes}; a content key, not a security measure.
+     *
+     * @throws IllegalStateException
+     *             when the runtime offers no SHA-1 digest
+     */
     public static String sha1(byte[] aBytes)
     {
         try

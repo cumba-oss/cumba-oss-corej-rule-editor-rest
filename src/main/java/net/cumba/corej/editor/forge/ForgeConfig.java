@@ -12,6 +12,14 @@ import org.springframework.context.annotation.Configuration;
 public class ForgeConfig
 {
 
+    /**
+     * The forge client of {@code editor.forge.type} over {@code editor.forge.api-url}.
+     *
+     * @throws IllegalArgumentException
+     *             when the API URL is missing, malformed or not {@code https} (plain {@code http}
+     *             only with {@code editor.repository.allow-http}), or carries user-info, a query or
+     *             a fragment
+     */
     @Bean
     public ForgeClient forgeClient(EditorProperties aProperties)
     {

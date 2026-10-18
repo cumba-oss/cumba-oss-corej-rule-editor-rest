@@ -84,6 +84,10 @@ public class EngineController
     private final Map<String, List<FunctionCatalogue.FunctionInfo>> functionsByText = new LruCache<>(
             MAX_FUNCTION_CATALOGUES);
 
+    /**
+     * Creates the controller over the injected collaborators; the buffer size limit is
+     * {@code editor.limits.max-buffer-bytes}.
+     */
     public EngineController(Access aAccess, RuleAnalyser aAnalyser, CorpusAnalysisIndex aIndex,
             EngineStore aStore, RunService aRuns, EditorProperties aProperties,
             ClientAddress aClients)
@@ -100,6 +104,19 @@ public class EngineController
     // ---- analysis -------------------------------------------------------------------------
 
 
+    /**
+     * {@code POST /api/analyse}: the analysis of a check buffer (diagnostics, derived fields, scope
+     * universe, referenced variables) against the branch, with the branch and HEAD; {@code docs},
+     * when given, stands in for the branch's docs sidecar. Executes nothing.
+     *
+     * @throws EditorException
+     *             400 {@code BAD_REQUEST} when {@code path} or {@code content} is missing; 400
+     *             {@code BAD_PATH} for a refused path; 413 {@code TOO_LARGE} for a buffer over
+     *             {@code editor.limits.max-buffer-bytes}; 401 / 503 {@code WORKSPACE_BUSY} as for
+     *             every read
+     * @throws IOException
+     *             when the corpus cannot be read
+     */
     @PostMapping("/analyse")
     @Operation(summary = "Analyse a rule buffer: diagnostics, derived fields, scope universe,"
             + " referenced variables (in-process, no execution)")
@@ -122,6 +139,17 @@ public class EngineController
     }
 
 
+    /**
+     * {@code GET /api/engine/functions}: the rule language's functions, their registry signatures
+     * joined with the help text of the branch's {@code rule-guide/reference/functions.md} (an
+     * absent file reads as no help text). Catalogues are cached per distinct file content.
+     *
+     * @throws EditorException
+     *             401 without a session on an instance serving no anonymous reads; 503
+     *             {@code WORKSPACE_BUSY} when the workspace lock did not come free in time
+     * @throws IOException
+     *             when the corpus cannot be read
+     */
     @GetMapping("/engine/functions")
     @Operation(summary = "The rule language's functions: registry signatures joined with the"
             + " branch's rule-guide/reference/functions.md help text")
@@ -157,6 +185,17 @@ public class EngineController
     }
 
 
+    /**
+     * {@code GET /api/engine/schema}: the branch's authored rule schema as JSON, read from
+     * {@code documentation/} else {@code schema/}.
+     *
+     * @throws EditorException
+     *             404 {@code NO_SCHEMA} when the branch carries neither file; 422
+     *             {@code SCHEMA_INVALID} when the file is not JSON; 401 / 503
+     *             {@code WORKSPACE_BUSY} as for every read
+     * @throws IOException
+     *             when the corpus cannot be read
+     */
     @GetMapping("/engine/schema")
     @Operation(summary = "The branch's authored rule schema (rule-check.schema.json) for key and"
             + " enum completion and key tooltips; 404 NO_SCHEMA when the branch carries none,"
@@ -194,6 +233,13 @@ public class EngineController
     }
 
 
+    /**
+     * {@code GET /api/engine/ct?codelist=&term=}: the codelists of the metadata store's CT whose
+     * C-code or submission value equals the queried value (case-insensitive), searched by package
+     * id in descending order until a package brings the hits to three or more. With {@code term},
+     * only the matching terms are listed; at most {@code MAX_CT_TERMS} terms per codelist. Without
+     * a store, or for a blank queried value, the hits are empty.
+     */
     @GetMapping("/engine/ct")
     @Operation(summary = "A codelist of the metadata store's CT, by C-code or submission value,"
             + " newest package first (tooltips); empty hits without a store")
@@ -259,6 +305,16 @@ public class EngineController
     // ---- scenarios and related rules ----------------------------------------------------
 
 
+    /**
+     * {@code GET /api/scenarios?rule=}: the rule's scenario suite (each scenario's prelude facts
+     * and the other files beside them) with the branch, HEAD, rule id and family.
+     *
+     * @throws EditorException
+     *             400 {@code BAD_REQUEST} for a value that is no rule id; 401 / 503
+     *             {@code WORKSPACE_BUSY} as for every read
+     * @throws IOException
+     *             when the corpus cannot be read
+     */
     @GetMapping("/scenarios")
     @Operation(summary = "The scenarios of a rule's suite directory with what their prelude"
             + " declares")
@@ -273,6 +329,18 @@ public class EngineController
     }
 
 
+    /**
+     * {@code GET /api/related?rule=}: the rules related to {@code rule} through a shared authority
+     * reference, the equivalence / relation registers and the minted parentage, each with its
+     * family, check path and whether the branch holds it. The corpus index is prepared under the
+     * workspace lock and built outside it.
+     *
+     * @throws EditorException
+     *             400 {@code BAD_REQUEST} for a value that is no rule id; 401 / 503
+     *             {@code WORKSPACE_BUSY} as for every read
+     * @throws IOException
+     *             when the corpus cannot be read
+     */
     @GetMapping("/related")
     @Operation(summary = "Rules related to one: a shared authority reference across families, the"
             + " repository's equivalence / relation classes and minted parentage where it carries"
@@ -310,6 +378,15 @@ public class EngineController
 
     // ---- the scenario grid --------------------------------------------------------------
 
+    /**
+     * {@code POST /api/cdt/parse}: the scenario text's dataset blocks and prelude directives, or
+     * the parser's message as {@code error} (still 200). Needs no workspace.
+     *
+     * @throws EditorException
+     *             400 {@code BAD_REQUEST} when {@code content} is missing; 413 {@code TOO_LARGE}
+     *             for a buffer over the limit; 401 without a session on an instance serving no
+     *             anonymous reads
+     */
     @PostMapping("/cdt/parse")
     @Operation(summary = "Parse a scenario text into its dataset blocks and prelude directives"
             + " (the engine's own parser; cells in its field encoding)")
@@ -323,6 +400,17 @@ public class EngineController
     }
 
 
+    /**
+     * {@code POST /api/cdt/splice}: the scenario text with one dataset block rewritten from the
+     * grid, addressed by {@code index} (else the first block of the dataset's name); all other text
+     * unchanged. Needs no workspace.
+     *
+     * @throws EditorException
+     *             400 {@code BAD_REQUEST} when {@code content} or {@code dataset} is missing; 400
+     *             {@code CDT_UNREPRESENTABLE} when the block is not found or cannot be written so
+     *             that the parser reads it back; 413 {@code TOO_LARGE} for a buffer over the limit;
+     *             401 without a session on an instance serving no anonymous reads
+     */
     @PostMapping("/cdt/splice")
     @Operation(summary = "Rewrite one dataset block of a scenario text from the grid, addressed"
             + " by its index (else the first block of its name); everything else stays byte for"
@@ -340,6 +428,17 @@ public class EngineController
     }
 
 
+    /**
+     * {@code POST /api/cdt/expectations}: the scenario text with its {@code #expectViolation*}
+     * lines replaced by {@code lines} ({@code []} clears them) and, when {@code expect} is given,
+     * the {@code #test} line's verdict set to it. Needs no workspace.
+     *
+     * @throws EditorException
+     *             400 {@code BAD_REQUEST} when {@code content} or {@code lines} is missing, a line
+     *             is no expectation, or the verdict cannot be written; 413 {@code TOO_LARGE} for a
+     *             buffer over the limit; 401 without a session on an instance serving no anonymous
+     *             reads
+     */
     @PostMapping("/cdt/expectations")
     @Operation(summary = "Replace the #expectViolation* lines of a scenario text with the"
             + " confirmed ones and, with expect, set the #test line's expect= to the run's"
@@ -362,6 +461,24 @@ public class EngineController
     // ---- the run --------------------------------------------------------------------------
 
 
+    /**
+     * {@code POST /api/run}: runs the rule buffer against the scenario buffer in a worker JVM,
+     * after exporting both under the workspace lock; the worker runs outside it. One run at a time
+     * per user (signed in) or per client key (anonymous, on the anonymous pool). The answer names
+     * the branch, HEAD, rule path and scenario path with the run's report; a worker that times out
+     * or answers too much is a report too, not an error.
+     *
+     * @throws EditorException
+     *             400 {@code BAD_REQUEST} when {@code path}, {@code content}, {@code scenarioPath}
+     *             or {@code scenarioContent} is missing; 400 {@code BAD_PATH} for a refused path or
+     *             a scenario path that is no {@code .cdt} under the suites tree; 413
+     *             {@code TOO_LARGE} for a buffer over {@code editor.limits.max-buffer-bytes}; 401
+     *             without a reader; 409 {@code RUN_IN_PROGRESS}; 429 {@code RATE_LIMITED} for an
+     *             anonymous client; 503 {@code RUN_BUSY} beyond the queue; 503
+     *             {@code WORKSPACE_BUSY}
+     * @throws IOException
+     *             when the export cannot read the corpus or write the run's scratch
+     */
     @PostMapping("/run")
     @Operation(summary = "Run one rule buffer against one scenario buffer in a child JVM worker:"
             + " one run at a time per user or anonymous client (409 RUN_IN_PROGRESS), 503 RUN_BUSY"

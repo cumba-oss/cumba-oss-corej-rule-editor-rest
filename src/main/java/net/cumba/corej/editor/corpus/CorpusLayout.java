@@ -23,12 +23,20 @@ public final class CorpusLayout
     }
 
 
+    /**
+     * The repository-relative path of a rule's check file:
+     * {@code rules-src/checks/<family>/<id>.yaml}, the family as given.
+     */
     public static String checkPath(String aFamily, String aRuleId)
     {
         return CHECKS + "/" + aFamily + "/" + aRuleId + YAML;
     }
 
 
+    /**
+     * The repository-relative path of a rule's docs sidecar:
+     * {@code rules-src/docs/<family>/<id>.yaml}, the family as given.
+     */
     public static String docsPath(String aFamily, String aRuleId)
     {
         return DOCS + "/" + aFamily + "/" + aRuleId + YAML;
@@ -54,6 +62,11 @@ public final class CorpusLayout
     }
 
 
+    /**
+     * The rule id of a check file name: the name without its {@link #YAML} extension. The caller
+     * checks the name first ({@link #isCheckFile}); the last five characters are dropped
+     * unexamined.
+     */
     public static String ruleId(String aCheckFileName)
     {
         return aCheckFileName.substring(0, aCheckFileName.length() - YAML.length());

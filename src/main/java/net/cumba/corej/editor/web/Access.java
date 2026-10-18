@@ -67,6 +67,22 @@ public class Access
 
         private @Nullable Map<String, ChangedFile.Kind> changes;
 
+        /**
+         * A view of a corpus.
+         *
+         * @param aSource
+         *            what reads read: the working tree, or the anonymous snapshot
+         * @param aHeadSnapshot
+         *            the HEAD commit's tree, valid after the lock is released
+         * @param aBranch
+         *            the branch the view serves
+         * @param aHead
+         *            the HEAD commit id
+         * @param aAnonymous
+         *            whether the view is the anonymous snapshot
+         * @param aChanges
+         *            computes the uncommitted changes; called at most once, on first use
+         */
         public View(CorpusSource aSource, CorpusSource aHeadSnapshot, String aBranch, String aHead,
                 boolean aAnonymous, Supplier<Map<String, ChangedFile.Kind>> aChanges)
         {
@@ -130,6 +146,15 @@ public class Access
     public interface Read<T>
     {
 
+        /**
+         * Reads from the view; for a session the caller holds the workspace lock meanwhile.
+         *
+         * @param aView
+         *            what the request reads
+         * @return what the endpoint answers
+         * @throws IOException
+         *             when the source cannot be read
+         */
         T apply(View aView) throws IOException;
     }
 
@@ -139,6 +164,17 @@ public class Access
     public interface Operation<T>
     {
 
+        /**
+         * Runs the operation on the session's workspace while the caller holds its lock.
+         *
+         * @param aWorkspace
+         *            the session's workspace, locked
+         * @param aCredentials
+         *            the session's forge credentials, for a fetch or push
+         * @return what the endpoint answers
+         * @throws IOException
+         *             when the workspace cannot be read or written
+         */
         T apply(Workspace aWorkspace, SessionCredentials aCredentials) throws IOException;
     }
 
@@ -148,6 +184,10 @@ public class Access
 
     private final Duration lockWait;
 
+    /**
+     * Creates the gate over the injected workspaces and anonymous clone, waiting for a workspace
+     * lock at most {@code editor.limits.workspace-lock-wait}.
+     */
     @Autowired
     public Access(WorkspaceService aWorkspaces, AnonymousClone aAnonymous,
             EditorProperties aProperties)

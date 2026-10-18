@@ -17,12 +17,18 @@ public final class SessionCredentials
 
     private final ForgeCredentials credentials;
 
+    /**
+     * Wraps the credentials a login presented; they are kept by reference, never copied out.
+     */
     public SessionCredentials(ForgeCredentials aCredentials)
     {
         credentials = aCredentials;
     }
 
 
+    /**
+     * The credentials as given at login, for the forge API calls of the session.
+     */
     public ForgeCredentials forge()
     {
         return credentials;

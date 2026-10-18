@@ -73,6 +73,12 @@ public class TrustedForwardedHeadersFilter extends OncePerRequestFilter
 
     private final ClientAddress clients;
 
+    /**
+     * Creates the filter; it reads forwarded headers only from a peer {@code aClients} trusts.
+     *
+     * @param aClients
+     *            decides whether the TCP peer is a trusted proxy ({@code editor.trusted-proxies})
+     */
     @Autowired
     public TrustedForwardedHeadersFilter(ClientAddress aClients)
     {

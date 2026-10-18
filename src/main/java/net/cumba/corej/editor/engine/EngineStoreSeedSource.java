@@ -53,6 +53,10 @@ public class EngineStoreSeedSource implements StoreSeedSource
 
     private final @Nullable String apiBaseUrl;
 
+    /**
+     * The production source: pickles from the engine's default pickle repository, the API seed
+     * through the CDISC Library client's default base URL.
+     */
     @Autowired
     public EngineStoreSeedSource()
     {

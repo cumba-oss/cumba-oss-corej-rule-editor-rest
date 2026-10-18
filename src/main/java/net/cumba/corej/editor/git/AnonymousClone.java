@@ -59,6 +59,15 @@ public class AnonymousClone
     {
     }
 
+    /**
+     * Reads the settings: whether the mode is configured ({@code editor.anonymous.enabled}), the
+     * repository and its configured default branch, the clone directory under the workspace root,
+     * the git timeout. Touches neither the disk nor the network; the first refresh runs after
+     * construction.
+     *
+     * @throws IllegalArgumentException
+     *             when the configured repository URL is refused
+     */
     public AnonymousClone(EditorProperties aProperties, ForgeClient aForge)
     {
         configured = aProperties.getAnonymous().isEnabled();
@@ -95,6 +104,11 @@ public class AnonymousClone
     }
 
 
+    /**
+     * The periodic {@link #refresh()}, every {@code editor.anonymous.refresh-interval} (default ten
+     * minutes) after the previous one ended; a no-op while the mode is off, so a mode a failed
+     * probe switched off stays off.
+     */
     @Scheduled(fixedDelayString = "${editor.anonymous.refresh-interval:PT10M}",
             initialDelayString = "${editor.anonymous.refresh-interval:PT10M}")
     public void scheduledRefresh()

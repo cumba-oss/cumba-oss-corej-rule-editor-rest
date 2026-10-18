@@ -50,6 +50,10 @@ public class RequestSizeFilter extends OncePerRequestFilter
 
     private final long limit;
 
+    /**
+     * Creates the filter with {@code editor.limits.max-request-bytes}, or four times
+     * {@code max-buffer-bytes} when that is not positive.
+     */
     @Autowired
     public RequestSizeFilter(EditorProperties aProperties)
     {

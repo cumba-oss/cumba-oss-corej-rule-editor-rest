@@ -20,6 +20,10 @@ public final class LruCache<K, V> extends LinkedHashMap<K, V>
 
     private final int maxEntries;
 
+    /**
+     * An empty map that evicts its least recently accessed entry whenever an insertion takes it
+     * past {@code aMaxEntries} entries.
+     */
     public LruCache(int aMaxEntries)
     {
         super(16, 0.75f, true);

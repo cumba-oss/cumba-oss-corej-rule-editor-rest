@@ -87,6 +87,14 @@ public final class ScenarioCatalogue
     }
 
 
+    /**
+     * The scenario suite of a rule as the branch holds it: every {@code .cdt} file of its scenario
+     * directory described from its text, every other regular file listed by name, subdirectories
+     * skipped. A rule without a suite directory yields an empty suite.
+     *
+     * @throws IOException
+     *             when the source cannot list the directory or read a scenario
+     */
     public static Suite suite(CorpusSource aSource, String aFamily, String aRuleId)
         throws IOException
     {

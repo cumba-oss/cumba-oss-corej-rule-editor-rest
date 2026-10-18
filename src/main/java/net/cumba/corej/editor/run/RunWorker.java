@@ -45,6 +45,12 @@ public final class RunWorker
     }
 
 
+    /**
+     * Runs one job: starts the watchdog, reads the {@link RunJob} JSON from stdin, executes it and
+     * writes the {@link RunReport} JSON to the original stdout (everything else printed meanwhile
+     * goes to stderr), then exits the JVM: 0 with a report, 2 when the job could not be read or the
+     * executor threw. The arguments are ignored.
+     */
     @SuppressWarnings("PMD.CloseResource") // System.out is the JVM's, never closed here
     public static void main(String[] aArgs)
     {

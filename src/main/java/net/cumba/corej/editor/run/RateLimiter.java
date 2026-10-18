@@ -37,6 +37,11 @@ public final class RateLimiter
 
     private final AtomicInteger sweeps = new AtomicInteger();
 
+    /**
+     * A limiter granting each key at most {@code aLimit} events per sliding {@code aWindow}, timed
+     * by {@link System#nanoTime()}; a limit of 0 or less grants everything. Safe for concurrent
+     * use.
+     */
     public RateLimiter(int aLimit, Duration aWindow)
     {
         this(aLimit, aWindow, System::nanoTime);
