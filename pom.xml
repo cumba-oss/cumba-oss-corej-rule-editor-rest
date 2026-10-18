@@ -69,7 +69,7 @@
             -Djacoco.line.coverage on the command line: read the measured value
             from target/site/jacoco/index.html instead.
         -->
-        <jacoco.line.coverage>0.85</jacoco.line.coverage>
+        <jacoco.line.coverage>0.90</jacoco.line.coverage>
 
         <!-- failOnWarning is bound to a property so a CLI -D can flip it during lint sweeps -->
         <maven.compiler.failOnWarning>true</maven.compiler.failOnWarning>
