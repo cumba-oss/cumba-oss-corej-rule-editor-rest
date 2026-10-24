@@ -210,7 +210,7 @@
     <rule ref="category/java/performance.xml/StringToString" />
     <rule ref="category/java/performance.xml/UseArrayListInsteadOfVector" />
     <rule ref="category/java/performance.xml/UseStringBufferLength" />
-    <!-- w1-pmd round-2 DRY-RUN candidates (scratch only) -->
+    <!-- PMD round 2 (test-strength programme, TS-C6): the live rule set; all copies byte-identical -->
     <rule ref="category/java/errorprone.xml/LongLiteralEndingWithLowercaseL" />
     <rule ref="category/java/bestpractices.xml/ExhaustiveSwitchHasDefault" />
     <rule ref="category/java/bestpractices.xml/UnnecessaryVarargsArrayCreation" />
