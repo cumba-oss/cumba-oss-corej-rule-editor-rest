@@ -1,7 +1,6 @@
 package net.cumba.corej.editor.testing;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import net.cumba.corej.core.metadata.store.MetadataStoreWriter;
@@ -45,12 +44,12 @@ public final class TestStore
     }
 
 
-    /** The store file, written once per JVM under the test cwd. */
+    /** The store file, written once per JVM under {@link TestDirs#parent()}. */
     public static synchronized Path file() throws IOException
     {
         if (written == null)
         {
-            Path dir = Files.createTempDirectory(Path.of("").toAbsolutePath(), "test-store-");
+            Path dir = TestDirs.create("test-store-");
             Path file = dir.resolve("metadata-store.zip");
             write(file);
             written = file;

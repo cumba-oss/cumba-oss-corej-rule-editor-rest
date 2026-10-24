@@ -23,6 +23,7 @@ import net.cumba.corej.editor.git.CorpusSource;
 import net.cumba.corej.editor.git.WorkspaceService;
 import net.cumba.corej.editor.testing.MapSource;
 import net.cumba.corej.editor.testing.RemoteRepo;
+import net.cumba.corej.editor.testing.TestDirs;
 import net.cumba.corej.editor.testing.TestStore;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
@@ -66,7 +67,7 @@ class RunServiceTest
     {
         store = new EngineStore(TestStore.file());
         standards = new PackageStandards();
-        root = Files.createTempDirectory(Path.of("").toAbsolutePath(), "run-service-");
+        root = TestDirs.create("run-service-");
     }
 
 

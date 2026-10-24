@@ -6,10 +6,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import net.cumba.corej.editor.testing.FakeForge;
 import net.cumba.corej.editor.testing.RemoteRepo;
+import net.cumba.corej.editor.testing.TestDirs;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -61,8 +61,8 @@ final class ApiTestSupport
         {
             try
             {
-                // under the test cwd (target/test-cwd in a Maven run), so `mvn clean` wipes it
-                root = Files.createTempDirectory(Path.of("").toAbsolutePath(), "rule-editor-api-");
+                // under <basedir>/target, never the cwd (the Pitest minions run in the checkout)
+                root = TestDirs.create("rule-editor-api-");
             }
             catch (IOException e)
             {
