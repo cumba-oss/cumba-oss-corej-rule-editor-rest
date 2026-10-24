@@ -55,7 +55,7 @@ public final class CorpusLayout
     /** The scenario file extension. */
     public static final String CDT = ".cdt";
 
-    /** The rule id of a check file name, or null for anything else. */
+    /** Whether a file name is a check file: a {@link #YAML} name with a non-empty stem. */
     public static boolean isCheckFile(String aName)
     {
         return aName.endsWith(YAML) && aName.length() > YAML.length();

@@ -208,7 +208,9 @@ public class Access
      * The session's workspace, under its lock — waited for at most the configured time.
      *
      * @throws EditorException
-     *             {@code 503 WORKSPACE_BUSY} when another request of the user holds the lock longer
+     *             {@code 503 WORKSPACE_BUSY} when another request of the user holds the lock
+     *             longer; {@code 500 WORKSPACE_RETIRED} when the workspace was retired again after
+     *             the one retry
      */
     public <T> T workspace(SessionUser aUser, HttpServletRequest aRequest, Operation<T> aOp)
         throws IOException
@@ -229,7 +231,7 @@ public class Access
                     {
                         continue;
                     }
-                    throw busy();
+                    throw Errors.workspaceRetired();
                 }
                 // identity and last use are written under the lock, never before it
                 ws.markUsedBy(aUser.name(), aUser.email());

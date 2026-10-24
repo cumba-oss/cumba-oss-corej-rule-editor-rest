@@ -33,13 +33,14 @@ decides the mode:
 | probe result | mode |
 |---|---|
 | cannot read the repository (Gitea answers **404**, never 401) | login refused (`401 FORGE_REFUSED`) |
-| can read, cannot push — by role **or by token** | `READ_ONLY`: open, edit buffers, switch branches; save / commit / push answer `403 READ_ONLY` |
+| can read, cannot push — by role **or by token** | `READ_ONLY`: open, edit buffers, switch branches, delete a local branch holding nothing unpushed (its own clone only); save / commit / push answer `403 READ_ONLY` |
 | can read, role may push **and** the token passes the receive-pack probe | `EDIT` |
 
 Every authenticated user gets **their own clone** under `<editor.workspace-root>/<forge user id>/`,
 fetched with their own token, kept across sessions (the next session resumes the branch). A
 workspace untouched for `editor.workspace.retention-days` and holding nothing uncommitted or
-unpushed is deleted by the retention sweep.
+unpushed (on any branch, the default branch included) is deleted by the retention sweep; `0`
+disables the sweep, a negative value is refused at startup.
 
 **Anonymous read** (`editor.anonymous.enabled`, default off) is an opt-in for a **public**
 repository only: a server-owned bare clone of the default branch is served read-only to requests
@@ -81,7 +82,8 @@ itself off when the probe fails.
 - **Optimistic concurrency** — every mutating request carries the client's `branch` and `head`
   (and `blob` for a file write); a mismatch is `409 STALE` with the current `branch` / `head`,
   and the UI reloads. Every access to a workspace runs under its lock, reads included — waited
-  for at most `editor.limits.workspace-lock-wait`, then `503 WORKSPACE_BUSY`; even the commit
+  for at most `editor.limits.workspace-lock-wait`, then `503 WORKSPACE_BUSY` (a workspace the
+  retention sweep removed meanwhile is reopened once; removed again, `500 WORKSPACE_RETIRED`); even the commit
   identity and the last-use marker a request records are written under it (a push saves the same
   `.git/config`). Nothing slow holds
   it: a run exports under it and runs outside it, the search index is prepared under it and built
@@ -160,7 +162,7 @@ the served document drifts from the file — regenerate with
 | method, path | request | response | errors |
 |---|---|---|---|
 | `GET /api/info` | — | `{service, version, commit, repository{url, owner, name, forge}, anonymousRead}` | — |
-| `GET /api/session/csrf` | — | `{headerName, parameterName, token}` | — |
+| `GET /api/session/csrf` | — | `{headerName, parameterName, token}` | 500 `CSRF_INACTIVE` (a misconfigured server) |
 | `POST /api/session/login` | `{login, token}` | `SessionInfo {id, login, name, email, mode, defaultBranch}` | 400 `BAD_REQUEST`, 401 `FORGE_REFUSED`, 403 `CSRF`, 502 `FORGE_UNAVAILABLE` |
 | `GET /api/session` | — | `SessionInfo` | 401 `UNAUTHENTICATED` |
 | `POST /api/session/logout` | — | 204 | — |
@@ -168,7 +170,7 @@ the served document drifts from the file — regenerate with
 | `GET /api/branches?fetch=` | `fetch=true` fetches + prunes first | `{current, defaultBranch, head, branches[{name, kind: LOCAL\|REMOTE, head, current, isDefault, unpushed?}]}` | 401, 502 |
 | `POST /api/branches` | `{name, branch, head}` — from the remote default branch, checked out | `Branches` | 400, 403 `READ_ONLY`, 409 `STALE` / `DIRTY_TREE` / `BRANCH_EXISTS` / `DEFAULT_BRANCH` |
 | `POST /api/branches/switch` | `{name, branch, head}` — a local or a remote branch | `Branches` | 404, 409 `STALE` / `DIRTY_TREE` |
-| `POST /api/branches/delete` | `{name}` — a local branch holding nothing unpushed | `Branches` | 404, 409 `UNPUSHED` / `CURRENT_BRANCH` |
+| `POST /api/branches/delete` | `{name}` — a local branch holding nothing unpushed; open to a read-only session (its own clone only) | `Branches` | 404, 409 `UNPUSHED` / `CURRENT_BRANCH` |
 | `POST /api/branches/update-from-default` | `{branch, head}` | `{merge{ref, status: ALREADY_UP_TO_DATE\|FAST_FORWARD\|MERGED, head}, branch, head}` | 403, 409 `STALE` / `DIRTY_TREE` / `DEFAULT_BRANCH` / `MERGE_CONFLICT{ref, paths, head}` |
 | `POST /api/branches/update-from-remote` | `{branch, head}` — `origin/<current>` | as above | as above, 404 when the remote branch is gone |
 | `POST /api/commit` | `{message, branch, head}` — stages every saved change under the allow-list | `{commit{sha, message, author}, branch, head}` | 400, 403, 409 `STALE` / `DEFAULT_BRANCH` / `NOTHING_TO_COMMIT` |

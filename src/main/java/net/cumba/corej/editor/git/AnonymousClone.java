@@ -123,11 +123,16 @@ public class AnonymousClone
     /**
      * Re-probes visibility, then fetches the default branch and moves the snapshot. Never throws: a
      * failure logs, keeps the previous snapshot, and — for a failed visibility probe — disables the
-     * mode.
+     * mode. A no-op while {@code editor.anonymous.enabled} is false: the configuration decides
+     * whether the mode exists, a caller never switches it on.
      */
     @SuppressWarnings("PMD.CloseResource") // the Git handle is owned by this bean, closed in stop()
     public synchronized void refresh()
     {
+        if (!configured)
+        {
+            return;
+        }
         if (!forge.anonymouslyReadable(repository))
         {
             if (enabled)

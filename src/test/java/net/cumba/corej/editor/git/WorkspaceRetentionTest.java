@@ -17,7 +17,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.testing.RemoteRepo;
+import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -119,6 +121,52 @@ class WorkspaceRetentionTest
         IOException e = assertThrows(IOException.class,
                 () -> new WorkspaceService(tmp.resolve("workspaces"), remote.url()));
         assertTrue(e.getMessage().contains("EMPTY"), e.getMessage());
+    }
+
+
+    @Test
+    void aNegativeRetentionIsRefusedAtStartup()
+    {
+        // RS2 / RS-Q2 (a): with a negative retention lastUsed + retention was never after now, so
+        // every clean, pushed, unlocked workspace went on each sweep — a mass re-clone on a typo
+        open(8);
+        IllegalArgumentException direct = assertThrows(IllegalArgumentException.class,
+                () -> new WorkspaceRetention(service, Duration.ofDays(-1)));
+        assertTrue(direct.getMessage().contains("editor.workspace.retention-days"),
+                direct.getMessage());
+        EditorProperties props = new EditorProperties();
+        props.getWorkspace().setRetentionDays(-1);
+        IllegalArgumentException configured = assertThrows(IllegalArgumentException.class,
+                () -> new WorkspaceRetention(service, props));
+        assertTrue(configured.getMessage().contains("-1"), configured.getMessage());
+        props.getWorkspace().setRetentionDays(0);
+        new WorkspaceRetention(service, props); // 0 still disables, and is accepted
+        assertTrue(Files.exists(service.directoryFor(8)));
+    }
+
+
+    @Test
+    void unpushedCommitsOnTheDefaultBranchKeepTheWorkspace() throws IOException, GitAPIException
+    {
+        // RS8 / RS-Q4 (a): the API refuses commits on the default branch, but a local one made
+        // outside it is unpushed work all the same — never deleted, whoever made it
+        Workspace ws = open(8);
+        Files.writeString(ws.directory().resolve("local.txt"), "local\n");
+        try (Git git = Git.open(ws.directory().toFile()))
+        {
+            git.add().addFilepattern("local.txt").call();
+            git.commit().setMessage("local on main").setAuthor("U8", "u8@x.test")
+                    .setCommitter("U8", "u8@x.test").call();
+        }
+        assertEquals("main", ws.currentBranch());
+        assertTrue(ws.unpushed("main").unpushed(), "precondition: main is ahead of origin/main");
+        assertTrue(ws.status().isClean(), "precondition: nothing uncommitted");
+
+        WorkspaceRetention retention = new WorkspaceRetention(service, Duration.ofDays(1));
+        WorkspaceRetention.Report r = retention.sweep(Instant.now().plus(Duration.ofDays(400)));
+        assertEquals(List.of(), r.deleted());
+        assertEquals(List.of(8L), r.kept());
+        assertTrue(Files.exists(service.directoryFor(8)));
     }
 
 

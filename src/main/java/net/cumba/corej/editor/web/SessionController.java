@@ -73,7 +73,8 @@ public class SessionController
      * cut to {@code editor.limits.pre-login-session-timeout}.
      *
      * @throws EditorException
-     *             502 {@code FORGE_UNAVAILABLE} when CSRF protection is not active
+     *             500 {@code CSRF_INACTIVE} when CSRF protection is not active (a server
+     *             misconfiguration)
      */
     @GetMapping("/csrf")
     @Operation(summary = "The CSRF token to send as X-CSRF-TOKEN on every mutating request, "
@@ -83,7 +84,7 @@ public class SessionController
         Object attr = aRequest.getAttribute(CsrfToken.class.getName());
         if (!(attr instanceof CsrfToken token))
         {
-            throw Errors.forgeUnavailable("CSRF protection is not active");
+            throw Errors.csrfInactive();
         }
         // reading the token stores it, creating the session: short-lived until a login
         Dtos.CsrfInfo info = new Dtos.CsrfInfo(token.getHeaderName(), token.getParameterName(),

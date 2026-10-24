@@ -4,12 +4,15 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
@@ -32,8 +35,8 @@ public final class FakeForgeServer implements AutoCloseable
     {
 
         /**
-         * The first value of the header recorded under exactly {@code aName}, else the empty
-         * string. The lookup is case-sensitive on the names as the JDK server normalised them.
+         * The first value of the header {@code aName}, else the empty string. The lookup ignores
+         * case, as HTTP header names do (the JDK server normalises them, {@code Content-type}).
          */
         public String header(String aName)
         {
@@ -63,10 +66,20 @@ public final class FakeForgeServer implements AutoCloseable
     }
 
 
-    /** {@code http://127.0.0.1:<port>}. */
+    /** {@code http://<bound loopback address>:<port>}, an IPv6 literal bracketed. */
     public String baseUrl()
     {
-        return "http://127.0.0.1:" + server.getAddress().getPort();
+        return baseUrl(server.getAddress());
+    }
+
+
+    /** The base URL of a server bound to {@code aAddress}. */
+    static String baseUrl(InetSocketAddress aAddress)
+    {
+        InetAddress host = aAddress.getAddress();
+        String literal = host instanceof Inet6Address ? "[" + host.getHostAddress() + "]"
+                : host.getHostAddress();
+        return "http://" + literal + ":" + aAddress.getPort();
     }
 
 
@@ -99,8 +112,10 @@ public final class FakeForgeServer implements AutoCloseable
         String key = query == null ? path : path + "?" + query;
         synchronized (this)
         {
+            Map<String, List<String>> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            aExchange.getRequestHeaders().forEach((k, v) -> headers.put(k, List.copyOf(v)));
             seen.add(new Seen(aExchange.getRequestMethod(), key,
-                    Map.copyOf(aExchange.getRequestHeaders())));
+                    Collections.unmodifiableMap(headers)));
         }
         Function<HttpExchange, Reply> route = routes.get(key);
         Reply reply = route == null ? new Reply(404, "{\"message\":\"not found\"}")

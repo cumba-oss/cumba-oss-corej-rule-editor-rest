@@ -28,8 +28,11 @@ import org.springframework.web.bind.annotation.RestController;
  * The workspace's git surface (§5.2): status, branches, create / switch / delete, commit, discard,
  * push, update from default and from the remote branch. Every mutating endpoint checks the mode
  * (403 {@code READ_ONLY}) and the client's {@code {branch, head}} (409 {@code STALE}) before
- * acting; every branch name is checked as a ref name before JGit sees it (400 {@code BAD_REQUEST},
- * security review L6).
+ * acting, with two exceptions open to a read-only session (PLAN-rule-editor §5.1 item 6: a
+ * read-only user may pick any branch to review it): {@code switch} checks only {@code {branch,
+ * head}}, and {@code delete} checks neither — it touches only the user's own clone and refuses the
+ * checked-out branch and a branch holding unpushed work. Every branch name is checked as a ref name
+ * before JGit sees it (400 {@code BAD_REQUEST}, security review L6).
  *
  * <p>
  * ⚠ {@code GET /api/branches?fetch=true} has a side effect, accepted on purpose (security review
@@ -187,7 +190,8 @@ public class RepositoryController
     /**
      * {@code POST /api/branches/delete}: deletes a local branch that holds nothing unpushed, with
      * its tracking configuration; answers the branches afterwards. Unlike the other mutating
-     * endpoints it checks neither the session's mode nor the client's {@code {branch, head}}.
+     * endpoints it checks neither the session's mode nor the client's {@code {branch, head}}: open
+     * to a read-only session, which can remove the local branches its switches created.
      *
      * @throws net.cumba.corej.editor.error.EditorException
      *             400 {@code BAD_REQUEST} for a missing or invalid name; 409 {@code CURRENT_BRANCH}

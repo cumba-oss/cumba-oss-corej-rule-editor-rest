@@ -16,7 +16,10 @@ import org.springframework.stereotype.Component;
 /**
  * The retention sweep (§5.1.5): a workspace untouched for {@code editor.workspace.retention-days}
  * and holding nothing uncommitted or unpushed is deleted; disk use is reported in the log. A
- * workspace with work in it is never deleted, however old. 0 days disables the sweep.
+ * workspace with work in it is never deleted, however old — unpushed commits on the default branch
+ * included (made outside the API, which refuses them there; RS-Q4). 0 days disables the sweep; a
+ * negative value is refused at startup (it would expire every clean, pushed workspace on each
+ * sweep).
  *
  * <p>
  * The check and the deletion happen in ONE hold of the workspace's lock (security review L10): a
@@ -26,7 +29,7 @@ import org.springframework.stereotype.Component;
  * </p>
  */
 @Component
-public class WorkspaceRetention
+public final class WorkspaceRetention
 {
 
     private static final System.Logger LOG = System.getLogger(WorkspaceRetention.class.getName());
@@ -38,6 +41,9 @@ public class WorkspaceRetention
     /**
      * A sweep over the injected workspaces with the retention of
      * {@code editor.workspace.retention-days}.
+     *
+     * @throws IllegalArgumentException
+     *             when the configured retention is negative
      */
     @Autowired
     public WorkspaceRetention(WorkspaceService aWorkspaces, EditorProperties aProperties)
@@ -48,6 +54,11 @@ public class WorkspaceRetention
 
     WorkspaceRetention(WorkspaceService aWorkspaces, Duration aRetention)
     {
+        if (aRetention.isNegative())
+        {
+            throw new IllegalArgumentException("editor.workspace.retention-days must be 0 (off) "
+                    + "or more, not " + aRetention.toDays());
+        }
         workspaces = aWorkspaces;
         retention = aRetention;
     }
@@ -151,7 +162,7 @@ public class WorkspaceRetention
         for (BranchInfo b : aWorkspace.branches())
         {
             UnpushedInfo u = b.unpushed();
-            if (u != null && u.unpushed() && !b.isDefault())
+            if (u != null && u.unpushed())
             {
                 return false;
             }

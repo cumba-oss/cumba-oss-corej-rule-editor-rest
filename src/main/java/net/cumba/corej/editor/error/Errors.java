@@ -167,6 +167,28 @@ public final class Errors
     }
 
 
+    /**
+     * 500 — CSRF protection is not active, so no token can be handed out: a server
+     * misconfiguration, never the forge being down.
+     */
+    public static EditorException csrfInactive()
+    {
+        return new EditorException(HttpStatus.INTERNAL_SERVER_ERROR, "CSRF_INACTIVE",
+                "CSRF protection is not active on this server");
+    }
+
+
+    /**
+     * 500 — the retention sweep retired the session's workspace twice while the request waited for
+     * it: a server fault, not a busy workspace to retry.
+     */
+    public static EditorException workspaceRetired()
+    {
+        return new EditorException(HttpStatus.INTERNAL_SERVER_ERROR, "WORKSPACE_RETIRED",
+                "the workspace was removed twice while this request waited for it");
+    }
+
+
     /** 500 — a git operation failed for a reason that is not one of the contract's states. */
     public static EditorException git(String aMessage, Throwable aCause)
     {

@@ -51,12 +51,13 @@ import org.springframework.web.util.UriComponents;
  * <li>Forwarded values from a trusted proxy that do not parse (a port that is no number or out of
  * range) answer {@code 400 BAD_REQUEST}, as Spring's own filter does.</li>
  * </ul>
- * Registered before the security chain, as {@code RequestSizeFilter} is.
- * {@code server.forward-headers-strategy} is pinned to {@code none} so that no second, unconfigured
- * trust path (Boot's RemoteIpValve on a detected cloud platform) exists beside this one.
+ * Registered before the security chain, right after {@code RequestSizeFilter} (which refuses an
+ * oversized body before anything else runs). {@code server.forward-headers-strategy} is pinned to
+ * {@code none} so that no second, unconfigured trust path (Boot's RemoteIpValve on a detected cloud
+ * platform) exists beside this one.
  */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 10)
+@Order(Ordered.HIGHEST_PRECEDENCE + 11)
 public class TrustedForwardedHeadersFilter extends OncePerRequestFilter
 {
 

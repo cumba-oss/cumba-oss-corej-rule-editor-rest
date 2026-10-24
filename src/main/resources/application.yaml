@@ -68,7 +68,8 @@ editor:
   workspace-root: ./workspaces
   workspace:
     # A workspace untouched for this long AND holding nothing uncommitted or unpushed is deleted
-    # by the retention sweep (§5.1.5). 0 disables the sweep.
+    # by the retention sweep (§5.1.5). 0 disables the sweep; a negative value is refused at
+    # startup.
     retention-days: 90
     # How often the retention sweep runs (ISO-8601 duration).
     retention-interval: PT6H

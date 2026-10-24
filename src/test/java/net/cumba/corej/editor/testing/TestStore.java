@@ -85,6 +85,24 @@ public final class TestStore
     }
 
 
+    /**
+     * The same store with the SEX codelist in each of {@code aCtPackages} (all published) instead
+     * of the one {@link #CT_PACKAGE} — for orderings across CT packages and standards.
+     */
+    public static void writeWithCtPackages(Path aFile, List<String> aCtPackages) throws IOException
+    {
+        MetadataStoreWriter w = new MetadataStoreWriter().addProduct(ig()).addProduct(model())
+                .addProduct(adam());
+        for (String id : aCtPackages)
+        {
+            w.addCtPackage(new StoredCtPackage(id, ct().codelists()));
+        }
+        w.publishedCtPackages(aCtPackages).productCatalogue(List.of(IG_KEY, MODEL_KEY, ADAM_KEY))
+                .addProvenance(new StoreProvenance("fixture", "TestStore", "2026-10-06T00:00:00Z"))
+                .write(aFile);
+    }
+
+
     static StoredVariable var(String aName, String aLabel, String aCore, String aRole, String aType)
     {
         return StoredVariable.builder().name(aName).label(aLabel).core(aCore).role(aRole)

@@ -6,9 +6,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import net.cumba.corej.authoring.CorpusIndex;
 import net.cumba.corej.authoring.RuleFamily;
 import net.cumba.corej.authoring.RuleInsight;
@@ -62,6 +66,9 @@ public class EngineController
     static final String TOO_LARGE = "TOO_LARGE";
 
     static final int MAX_CT_TERMS = 500;
+
+    /** The date a CT package id ends in ({@code sdtmct-2025-03-28}). */
+    private static final Pattern PACKAGE_DATE = Pattern.compile("(\\d{4}-\\d{2}-\\d{2})$");
 
     /** Distinct {@code functions.md} texts whose catalogue is kept (REST review #11). */
     static final int MAX_FUNCTION_CATALOGUES = 8;
@@ -235,30 +242,35 @@ public class EngineController
 
     /**
      * {@code GET /api/engine/ct?codelist=&term=}: the codelists of the metadata store's CT whose
-     * C-code or submission value equals the queried value (case-insensitive), searched by package
-     * id in descending order until a package brings the hits to three or more. With {@code term},
-     * only the matching terms are listed; at most {@code MAX_CT_TERMS} terms per codelist. Without
-     * a store, or for a blank queried value, the hits are empty.
+     * C-code or submission value equals the queried value (case-insensitive), searched newest
+     * package first — by the date its id ends in, ties by id, undated ids last — until a package
+     * brings the hits to three or more. This orders an author's tooltip; it binds no CT for any
+     * check. With {@code term}, only the matching terms are listed; at most {@code MAX_CT_TERMS}
+     * terms per codelist. Without a store, or for a blank queried value, the hits are empty.
      */
     @GetMapping("/engine/ct")
     @Operation(summary = "A codelist of the metadata store's CT, by C-code or submission value,"
             + " newest package first (tooltips); empty hits without a store")
-    @SuppressWarnings("PMD.CloseResource") // the store is shared, owned and closed by EngineStore
     public Dtos.CodelistLookup codelist(@RequestParam("codelist") String aCodelist,
             @RequestParam(name = "term", required = false) @Nullable String aTerm)
     {
+        return lookup(store.store().orElse(null), aCodelist, aTerm);
+    }
+
+
+    /** The lookup of {@link #codelist} over {@code aStore}; empty hits without one. */
+    static Dtos.CodelistLookup lookup(@Nullable MetadataStore aStore, String aCodelist,
+            @Nullable String aTerm)
+    {
         String query = aCodelist.strip();
         List<Dtos.CodelistHit> hits = new ArrayList<>();
-        MetadataStore open = store.store().orElse(null);
-        if (open == null || query.isEmpty())
+        if (aStore == null || query.isEmpty())
         {
             return new Dtos.CodelistLookup(query, hits);
         }
-        List<String> packages = new ArrayList<>(open.publishedCtPackages());
-        packages.sort((a, b) -> b.compareTo(a));
-        for (String id : packages)
+        for (String id : newestFirst(aStore.publishedCtPackages()))
         {
-            Optional<StoredCtPackage> pkg = open.ctPackage(id);
+            Optional<StoredCtPackage> pkg = aStore.ctPackage(id);
             if (pkg.isEmpty())
             {
                 continue;
@@ -277,6 +289,30 @@ public class EngineController
             }
         }
         return new Dtos.CodelistLookup(query, hits);
+    }
+
+
+    /**
+     * The package ids in the order the lookup searches them: by the {@code yyyy-mm-dd} date the id
+     * ends in, newest first, whatever the standard prefix ({@code sdtmct-}, {@code sendct-},
+     * {@code adamct-} …); ties by id; ids without such a date last, by id.
+     */
+    static List<String> newestFirst(Collection<String> aPackages)
+    {
+        List<String> packages = new ArrayList<>(aPackages);
+        packages.sort(Comparator
+                .comparing(EngineController::packageDate,
+                        Comparator.nullsLast(Comparator.<String> reverseOrder()))
+                .thenComparing(Comparator.naturalOrder()));
+        return packages;
+    }
+
+
+    /** The {@code yyyy-mm-dd} a CT package id ends in, else null. */
+    private static @Nullable String packageDate(String aPackageId)
+    {
+        Matcher m = PACKAGE_DATE.matcher(aPackageId);
+        return m.find() ? m.group(1) : null;
     }
 
 

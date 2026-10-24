@@ -24,8 +24,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * The request body limit (security review M2), in front of everything else: a request declaring
- * more than {@code editor.limits.max-request-bytes} (default four buffers' worth) is answered
+ * The request body limit (security review M2), in front of everything else (the forwarded-headers
+ * filter included, which runs right after it): a request declaring more than
+ * {@code editor.limits.max-request-bytes} (default four buffers' worth) is answered
  * {@code 413 TOO_LARGE} before anyone reads it, and a body without a declared length (chunked) is
  * counted while it is read and cut off at the limit ({@link TooLarge}, rendered 413 by
  * {@link EditorExceptionHandler}). The per-buffer limit ({@code max-buffer-bytes}) stays the

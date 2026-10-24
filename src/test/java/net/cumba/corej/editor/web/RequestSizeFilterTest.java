@@ -9,7 +9,10 @@ import jakarta.servlet.ServletRequest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
+import net.cumba.corej.editor.config.TrustedForwardedHeadersFilter;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.OrderUtils;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -75,5 +78,17 @@ class RequestSizeFilterTest
         assertFalse(EditorExceptionHandler.causedByTooLarge(new IllegalStateException("x")));
         assertTrue(EditorExceptionHandler
                 .causedByTooLarge(new IllegalStateException(new RequestSizeFilter.TooLarge(10))));
+    }
+
+
+    @Test
+    void theSizeFilterRunsBeforeTheForwardedHeadersFilter()
+    {
+        // RS11: both declared HIGHEST_PRECEDENCE + 10, so their relative order was unspecified
+        // although this filter's javadoc puts it "in front of everything else"
+        int size = OrderUtils.getOrder(RequestSizeFilter.class, Ordered.LOWEST_PRECEDENCE);
+        int forwarded = OrderUtils.getOrder(TrustedForwardedHeadersFilter.class,
+                Ordered.LOWEST_PRECEDENCE);
+        assertTrue(size < forwarded, "size " + size + " before forwarded " + forwarded);
     }
 }

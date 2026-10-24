@@ -198,6 +198,67 @@ class ApiTest
 
 
     @Test
+    void aReadOnlySessionMaySwitchAndDeleteItsOwnLocalBranches() throws Exception
+    {
+        // RS1 / RS4, ruled RS-Q1 (c) / RS-Q3 (a) by PLAN-rule-editor §5.1 item 6: a read-only user
+        // picks any branch to review it; deleting one touches only the own clone and still refuses
+        // unpushed work. Pins intended behaviour (green before the fix too).
+        ApiTestSupport.remote().commitAndPush("rv-review", Map.of("README.md", "# review\n"),
+                "review me");
+        ApiTestSupport.remote().commitAndPush("rv-pruned", Map.of("README.md", "# pruned\n"),
+                "pruned later");
+        MockHttpSession reader = login(mvc, "rv", FakeForge.READ_TOKEN);
+        String csrf = csrf(mvc, reader);
+        mvc.perform(get("/api/branches").param("fetch", "true").session(reader))
+                .andExpect(status().isOk());
+        JsonNode at = body(mvc.perform(get("/api/status").session(reader)).andReturn());
+        String home = at.path("branch").asString();
+        for (String name : new String[]
+        {
+                "rv-review", "rv-pruned", home
+        })
+        {
+            mvc.perform(json(post("/api/branches/switch"), reader, csrf,
+                    "{\"name\":\"" + name + "\",\"branch\":\"" + at.path("branch").asString()
+                            + "\",\"head\":\"" + at.path("head").asString() + "\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.current").value(name));
+            at = body(mvc.perform(get("/api/status").session(reader)).andReturn());
+        }
+
+        // pushed and not checked out: deleted from the own clone, the remote keeps it
+        JsonNode deleted = body(mvc.perform(
+                json(post("/api/branches/delete"), reader, csrf, "{\"name\":\"rv-review\"}"))
+                .andExpect(status().isOk()).andReturn());
+        assertEquals("REMOTE", branchKind(deleted, "rv-review"), "only the local branch went");
+
+        // pruned upstream: no tracking ref and no push of it recorded, so unpushed — refused
+        ApiTestSupport.remote().deleteRemoteBranch("rv-pruned");
+        mvc.perform(get("/api/branches").param("fetch", "true").session(reader))
+                .andExpect(status().isOk());
+        assertEquals("UNPUSHED",
+                problem(mvc
+                        .perform(json(post("/api/branches/delete"), reader, csrf,
+                                "{\"name\":\"rv-pruned\"}"))
+                        .andExpect(status().isConflict()).andReturn()));
+        JsonNode after = body(mvc.perform(get("/api/branches").session(reader)).andReturn());
+        assertEquals("LOCAL", branchKind(after, "rv-pruned"), "still in the clone");
+    }
+
+
+    private static String branchKind(JsonNode aBranches, String aName)
+    {
+        for (JsonNode b : aBranches.path("branches"))
+        {
+            if (aName.equals(b.path("name").asString()))
+            {
+                return b.path("kind").asString();
+            }
+        }
+        return "ABSENT";
+    }
+
+
+    @Test
     void pathsOutsideTheAllowListAre400() throws Exception
     {
         MockHttpSession s = login(mvc, "mw", FakeForge.WRITE_TOKEN);

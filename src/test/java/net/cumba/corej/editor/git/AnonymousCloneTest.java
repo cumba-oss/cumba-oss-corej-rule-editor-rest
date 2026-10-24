@@ -125,6 +125,25 @@ class AnonymousCloneTest
 
 
     @Test
+    void anExplicitRefreshNeverEnablesAModeTheConfigurationDisabled()
+    {
+        // RS24: refresh() is public; a successful one set enabled = true even with
+        // editor.anonymous.enabled=false (unreachable in production, start() and the schedule
+        // guard it — but the public method must not switch the mode on)
+        props.getAnonymous().setEnabled(false);
+        clone = new AnonymousClone(props, forge);
+        clone.start();
+        clone.refresh();
+        assertFalse(clone.available(), "the configuration decides, not the caller");
+        assertTrue(clone.snapshot().isEmpty());
+        assertFalse(Files.exists(tmp.resolve("workspaces").resolve(AnonymousClone.DIR)),
+                "nothing probed or cloned");
+        clone.scheduledRefresh();
+        assertFalse(clone.available());
+    }
+
+
+    @Test
     void aConfiguredDefaultBranchOverridesTheRemoteHead() throws IOException, GitAPIException
     {
         remote.commitAndPush("release", Map.of("README.md", "# release\n"), "release branch");
