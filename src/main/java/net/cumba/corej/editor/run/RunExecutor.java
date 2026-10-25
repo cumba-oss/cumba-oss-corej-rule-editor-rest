@@ -22,6 +22,7 @@ import net.cumba.corej.core.report.json.JsonReportWriter;
 import net.cumba.corej.editor.engine.Analysis;
 import net.cumba.corej.editor.engine.CdtService;
 import net.cumba.corej.editor.engine.EngineStore;
+import java.util.Map;
 import net.cumba.corej.ruletest.cdt.ruletest.CompanionProducts;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestScenario;
@@ -138,7 +139,7 @@ public final class RunExecutor
         // here and PASSed in the corpus and in production.
         RunEnvironment env = new RunEnvironment(store(aJob.storePath()),
                 aJob.dictionariesDir() == null ? null : Path.of(aJob.dictionariesDir()), sidecars,
-                companionsOf(standards));
+                companionsOf(aJob));
         ScenarioRunResult result = ScenarioRunner.runText(rule, aJob.cdtText(), scenarioFile, env,
                 null);
         return toReport(rule, scenario, aJob.cdtText(), result, aJob.engineVersion(), diagnostics,
@@ -147,24 +148,17 @@ public final class RunExecutor
 
 
     /**
-     * The job's companion products as the harness asks for them: the {@code COMPANION} refs of the
-     * check's package declaration, as resolved {@code standards/<id>} keys, whatever
-     * {@code (standard, version)} the scenario's {@code #library-ref} names — the editor runs one
-     * rule under the one package the server resolved for it ({@code PackageStandards.forCheck}),
-     * where the corpus answers per package from {@code rules-src/package-standards.json}.
+     * The job's companion products as the harness asks for them: per {@code (standard, version)}
+     * the scenario's {@code #library-ref} names, the companions the check's package of that version
+     * declares ({@link RunJob#packageCompanions}, built server-side for every {@code Standards}
+     * entry — {@code RunService.companionsByPackage}); a version the check does not declare has
+     * none. J-a fold 2: the first cut answered the FIRST package's companions for every version.
      */
-    static CompanionProducts companionsOf(List<StandardRef> aStandards)
+    static CompanionProducts companionsOf(RunJob aJob)
     {
-        List<String> keys = new ArrayList<>();
-        for (StandardRef r : aStandards)
-        {
-            if (r.role() == StandardRef.Role.COMPANION)
-            {
-                keys.add("standards/" + r.id());
-            }
-        }
-        List<String> companions = List.copyOf(keys);
-        return (standard, version) -> companions;
+        Map<String, List<String>> byPackage = aJob.packageCompanions();
+        return (standard, version) -> byPackage.getOrDefault(RunJob.packageKey(standard, version),
+                List.of());
     }
 
 

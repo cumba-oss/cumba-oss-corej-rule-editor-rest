@@ -4,6 +4,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import net.cumba.corej.core.RulePackageManifest;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -38,23 +39,43 @@ import org.jspecify.annotations.Nullable;
  *            per package of the authored check ({@code standard-version} key): the datasets the
  *            family's other rules in it report absent — empty unless the scenario carries
  *            {@code #reported-absent} ({@link PackageCoverage})
+ * @param packageCompanions
+ *            per package of the authored check ({@code standard-version} key, every
+ *            {@code Standards} entry): the companion products its packaging declares, as resolved
+ *            {@code standards/<id>} keys — what the harness wraps an ADaM {@code #library-ref}
+ *            scenario of that {@code (standard, version)} with (J-a fold 2; the corpus answers the
+ *            same question from {@code rules-src/package-standards.json})
  */
 public record RunJob(String checkYaml, @Nullable String docYaml,
         List<StandardRefJson> packageStandards, String cdtText, String scenarioFile,
         String sidecarRoot, @Nullable String dictionariesDir, @Nullable String storePath,
         @Nullable String engineVersion, @Nullable String family,
-        Map<String, List<String>> packageReported)
+        Map<String, List<String>> packageReported, Map<String, List<String>> packageCompanions)
 {
 
     public RunJob
     {
         packageStandards = List.copyOf(packageStandards);
+        packageReported = copyOf(packageReported);
+        packageCompanions = copyOf(packageCompanions);
+    }
+
+
+    private static Map<String, List<String>> copyOf(@Nullable Map<String, List<String>> aMap)
+    {
         Map<String, List<String>> copy = new LinkedHashMap<>();
-        if (packageReported != null)
+        if (aMap != null)
         {
-            packageReported.forEach((k, v) -> copy.put(k, List.copyOf(v)));
+            aMap.forEach((k, v) -> copy.put(k, List.copyOf(v)));
         }
-        packageReported = Collections.unmodifiableMap(copy);
+        return Collections.unmodifiableMap(copy);
+    }
+
+
+    /** The {@code standard-version} key of a package, from the harness's or the check's tokens. */
+    public static String packageKey(String aStandard, String aVersion)
+    {
+        return RulePackageManifest.enc(aStandard) + "-" + RulePackageManifest.enc(aVersion);
     }
 
     /** A {@code StandardRef} on the wire ({@code id}, {@code role} as its wire name). */

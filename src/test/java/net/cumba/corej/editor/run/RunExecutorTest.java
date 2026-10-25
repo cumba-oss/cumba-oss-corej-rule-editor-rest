@@ -36,27 +36,29 @@ class RunExecutorTest
             .of(new RunJob.StandardRefJson(TestStore.IG_KEY, "primary"));
 
     /**
-     * J-a fold R3 MED: the job's {@code COMPANION} refs are the companion products the harness
-     * wraps an ADaM {@code #library-ref} scenario with (as the corpus does from its packaging); a
-     * primary ref is not one, and a job without companions hands the harness an empty list — the
-     * R10 "no companion" path, never {@code null} packaging.
+     * J-a fold R3 MED, corrected at fold 2: the job carries the companion products PER PACKAGE of
+     * the check ({@code packageCompanions}, every {@code Standards} entry), and the harness is
+     * answered for the {@code (standard, version)} the scenario's {@code #library-ref} names — a
+     * check written against ADaMIG 1.0 and 1.3 wraps a 1-0 scenario with SDTMIG 3.1.2 and a 1-3
+     * scenario with 3.4, as the corpus does; a version the check does not declare has none, and so
+     * has a job without packaging (the R10 "no companion" path, never {@code null}).
      */
     @Test
-    void theJobsCompanionRefsAreTheHarnessesCompanionProducts()
+    void theJobsCompanionsAnswerPerStandardAndVersion(@TempDir Path aRoot) throws IOException
     {
-        List<net.cumba.corej.core.model.StandardRef> refs = List.of(
-                new net.cumba.corej.core.model.StandardRef("adamig/1-3",
-                        net.cumba.corej.core.model.StandardRef.Role.PRIMARY),
-                new net.cumba.corej.core.model.StandardRef("sdtmig/3-4",
-                        net.cumba.corej.core.model.StandardRef.Role.COMPANION));
+        RunJob job = new RunJob(RemoteRepo.CHECK_B_TEXT, null, STANDARDS, "", "s.cdt",
+                aRoot.toString(), null, null, "test-engine", "CDISC", Map.of(),
+                Map.of(RunJob.packageKey("ADaMIG", "1.0"), List.of("standards/sdtmig/3-1-2"),
+                        RunJob.packageKey("ADaMIG", "1.3"), List.of("standards/sdtmig/3-4")));
+        assertEquals(List.of("standards/sdtmig/3-1-2"),
+                RunExecutor.companionsOf(job).companionKeys("adamig", "1-0"),
+                "the harness's tokens find the check's display-named package");
         assertEquals(List.of("standards/sdtmig/3-4"),
-                RunExecutor.companionsOf(refs).companionKeys("adamig", "1-3"));
-        assertEquals(List.of("standards/sdtmig/3-4"),
-                RunExecutor.companionsOf(refs).companionKeys("adamig", "1-1"),
-                "one package per job: the same answer whatever pair the scenario names");
-        assertEquals(List.of(),
-                RunExecutor.companionsOf(refs.subList(0, 1)).companionKeys("adamig", "1-3"),
-                "a primary ref is no companion");
+                RunExecutor.companionsOf(job).companionKeys("adamig", "1-3"));
+        assertEquals(List.of(), RunExecutor.companionsOf(job).companionKeys("adamig", "1-1"),
+                "a version the check does not declare has no companion");
+        RunJob bare = job(aRoot, RemoteRepo.CHECK_B_TEXT, RemoteRepo.SCENARIO_B_INVALID_TEXT, null);
+        assertEquals(List.of(), RunExecutor.companionsOf(bare).companionKeys("adamig", "1-3"));
     }
 
 
@@ -85,7 +87,7 @@ class RunExecutorTest
         Files.writeString(file, aCdt);
         return new RunJob(aCheck, null, STANDARDS, aCdt, file.toString(),
                 aRoot.resolve(CorpusLayout.SCENARIOS).toString(), null, aStore, "test-engine",
-                "CDISC", aPackageReported);
+                "CDISC", aPackageReported, Map.of());
     }
 
 
@@ -336,7 +338,7 @@ class RunExecutorTest
     {
         RunJob job = new RunJob(RemoteRepo.CHECK_B_TEXT, null, STANDARDS,
                 RemoteRepo.SCENARIO_B_INVALID_TEXT, aRoot.resolve("nowhere/x.cdt").toString(),
-                aRoot.resolve("nowhere").toString(), null, null, null, null, Map.of());
+                aRoot.resolve("nowhere").toString(), null, null, null, null, Map.of(), Map.of());
         RunReport r = RunExecutor.execute(job);
         assertEquals("FAIL", r.outcome());
         assertEquals("SIDECAR", r.code());
