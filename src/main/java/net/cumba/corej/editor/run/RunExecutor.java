@@ -22,6 +22,7 @@ import net.cumba.corej.core.report.json.JsonReportWriter;
 import net.cumba.corej.editor.engine.Analysis;
 import net.cumba.corej.editor.engine.CdtService;
 import net.cumba.corej.editor.engine.EngineStore;
+import net.cumba.corej.ruletest.cdt.ruletest.CompanionProducts;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestScenario;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestScenario.Verdict;
@@ -131,12 +132,39 @@ public final class RunExecutor
             return RunReport.stopped("FAIL", REPORTED_ABSENT, uncovered, diagnostics, millis(t0),
                     "inline");
         }
+        // J-a fold R3 MED: the package's companion products travel with the job (its Standards
+        // declaration, StandardRef.Role.COMPANION), so an ADaM #library-ref scenario runs with the
+        // companion SDTMIG exactly as the corpus runs it — without them COREJ-ADAM-0071 r20 FAILed
+        // here and PASSed in the corpus and in production.
         RunEnvironment env = new RunEnvironment(store(aJob.storePath()),
-                aJob.dictionariesDir() == null ? null : Path.of(aJob.dictionariesDir()), sidecars);
+                aJob.dictionariesDir() == null ? null : Path.of(aJob.dictionariesDir()), sidecars,
+                companionsOf(standards));
         ScenarioRunResult result = ScenarioRunner.runText(rule, aJob.cdtText(), scenarioFile, env,
                 null);
         return toReport(rule, scenario, aJob.cdtText(), result, aJob.engineVersion(), diagnostics,
                 millis(t0));
+    }
+
+
+    /**
+     * The job's companion products as the harness asks for them: the {@code COMPANION} refs of the
+     * check's package declaration, as resolved {@code standards/<id>} keys, whatever
+     * {@code (standard, version)} the scenario's {@code #library-ref} names — the editor runs one
+     * rule under the one package the server resolved for it ({@code PackageStandards.forCheck}),
+     * where the corpus answers per package from {@code rules-src/package-standards.json}.
+     */
+    static CompanionProducts companionsOf(List<StandardRef> aStandards)
+    {
+        List<String> keys = new ArrayList<>();
+        for (StandardRef r : aStandards)
+        {
+            if (r.role() == StandardRef.Role.COMPANION)
+            {
+                keys.add("standards/" + r.id());
+            }
+        }
+        List<String> companions = List.copyOf(keys);
+        return (standard, version) -> companions;
     }
 
 

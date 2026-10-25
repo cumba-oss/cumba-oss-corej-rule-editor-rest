@@ -35,6 +35,31 @@ class RunExecutorTest
     static final List<RunJob.StandardRefJson> STANDARDS = List
             .of(new RunJob.StandardRefJson(TestStore.IG_KEY, "primary"));
 
+    /**
+     * J-a fold R3 MED: the job's {@code COMPANION} refs are the companion products the harness
+     * wraps an ADaM {@code #library-ref} scenario with (as the corpus does from its packaging); a
+     * primary ref is not one, and a job without companions hands the harness an empty list — the
+     * R10 "no companion" path, never {@code null} packaging.
+     */
+    @Test
+    void theJobsCompanionRefsAreTheHarnessesCompanionProducts()
+    {
+        List<net.cumba.corej.core.model.StandardRef> refs = List.of(
+                new net.cumba.corej.core.model.StandardRef("adamig/1-3",
+                        net.cumba.corej.core.model.StandardRef.Role.PRIMARY),
+                new net.cumba.corej.core.model.StandardRef("sdtmig/3-4",
+                        net.cumba.corej.core.model.StandardRef.Role.COMPANION));
+        assertEquals(List.of("standards/sdtmig/3-4"),
+                RunExecutor.companionsOf(refs).companionKeys("adamig", "1-3"));
+        assertEquals(List.of("standards/sdtmig/3-4"),
+                RunExecutor.companionsOf(refs).companionKeys("adamig", "1-1"),
+                "one package per job: the same answer whatever pair the scenario names");
+        assertEquals(List.of(),
+                RunExecutor.companionsOf(refs.subList(0, 1)).companionKeys("adamig", "1-3"),
+                "a primary ref is no companion");
+    }
+
+
     /** A suites tree with the rule's directory, like the exported scratch of a run. */
     static Path suites(Path aRoot) throws IOException
     {
