@@ -36,29 +36,21 @@ class RunExecutorTest
             .of(new RunJob.StandardRefJson(TestStore.IG_KEY, "primary"));
 
     /**
-     * J-a fold R3 MED, corrected at fold 2: the job carries the companion products PER PACKAGE of
-     * the check ({@code packageCompanions}, every {@code Standards} entry), and the harness is
-     * answered for the {@code (standard, version)} the scenario's {@code #library-ref} names — a
-     * check written against ADaMIG 1.0 and 1.3 wraps a 1-0 scenario with SDTMIG 3.1.2 and a 1-3
-     * scenario with 3.4, as the corpus does; a version the check does not declare has none, and so
-     * has a job without packaging (the R10 "no companion" path, never {@code null}).
+     * J-a fold 3: a job without a packaging root — or one whose root holds no
+     * {@code package-standards.json} — answers no companion for any pair, never {@code null} (the
+     * R10 "no companion" path). The companions a prepared run answers are pinned through the run
+     * service over a branch file: {@code RunServiceTest
+     * .theCompanionsAreTheBranchPackagingsForEveryStandardAndVersion}.
      */
     @Test
-    void theJobsCompanionsAnswerPerStandardAndVersion(@TempDir Path aRoot) throws IOException
+    void aJobWithoutPackagingAnswersNoCompanion(@TempDir Path aRoot) throws IOException
     {
-        RunJob job = new RunJob(RemoteRepo.CHECK_B_TEXT, null, STANDARDS, "", "s.cdt",
-                aRoot.toString(), null, null, "test-engine", "CDISC", Map.of(),
-                Map.of(RunJob.packageKey("ADaMIG", "1.0"), List.of("standards/sdtmig/3-1-2"),
-                        RunJob.packageKey("ADaMIG", "1.3"), List.of("standards/sdtmig/3-4")));
-        assertEquals(List.of("standards/sdtmig/3-1-2"),
-                RunExecutor.companionsOf(job).companionKeys("adamig", "1-0"),
-                "the harness's tokens find the check's display-named package");
-        assertEquals(List.of("standards/sdtmig/3-4"),
-                RunExecutor.companionsOf(job).companionKeys("adamig", "1-3"));
-        assertEquals(List.of(), RunExecutor.companionsOf(job).companionKeys("adamig", "1-1"),
-                "a version the check does not declare has no companion");
         RunJob bare = job(aRoot, RemoteRepo.CHECK_B_TEXT, RemoteRepo.SCENARIO_B_INVALID_TEXT, null);
         assertEquals(List.of(), RunExecutor.companionsOf(bare).companionKeys("adamig", "1-3"));
+        RunJob empty = new RunJob(RemoteRepo.CHECK_B_TEXT, null, STANDARDS, "", "s.cdt",
+                aRoot.toString(), null, null, "test-engine", "CDISC", Map.of(), aRoot.toString());
+        assertEquals(List.of(), RunExecutor.companionsOf(empty).companionKeys("adamig", "1-3"),
+                "a root without the file declares nothing");
     }
 
 
@@ -87,7 +79,7 @@ class RunExecutorTest
         Files.writeString(file, aCdt);
         return new RunJob(aCheck, null, STANDARDS, aCdt, file.toString(),
                 aRoot.resolve(CorpusLayout.SCENARIOS).toString(), null, aStore, "test-engine",
-                "CDISC", aPackageReported, Map.of());
+                "CDISC", aPackageReported, null);
     }
 
 
@@ -338,7 +330,7 @@ class RunExecutorTest
     {
         RunJob job = new RunJob(RemoteRepo.CHECK_B_TEXT, null, STANDARDS,
                 RemoteRepo.SCENARIO_B_INVALID_TEXT, aRoot.resolve("nowhere/x.cdt").toString(),
-                aRoot.resolve("nowhere").toString(), null, null, null, null, Map.of(), Map.of());
+                aRoot.resolve("nowhere").toString(), null, null, null, null, Map.of(), null);
         RunReport r = RunExecutor.execute(job);
         assertEquals("FAIL", r.outcome());
         assertEquals("SIDECAR", r.code());

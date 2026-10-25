@@ -25,6 +25,7 @@ import net.cumba.corej.editor.testing.MapSource;
 import net.cumba.corej.editor.testing.RemoteRepo;
 import net.cumba.corej.editor.testing.TestDirs;
 import net.cumba.corej.editor.testing.TestStore;
+import net.cumba.corej.ruletest.cdt.ruletest.CompanionProducts;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -308,6 +309,85 @@ class RunServiceTest
                 RemoteRepo.SCENARIO_B_INVALID_TEXT);
         RunService.deleteTree(plain.scratch());
         assertEquals(java.util.Map.of(), plain.job().packageReported());
+    }
+
+    /** The branch's packaging with the corpus's ADaMIG companion table (1.0, 1.1, 1.3). */
+    static final String ADAM_PACKAGING = """
+            {
+              "standards": {
+                "SDTMIG": { "primary": [ "sdtmig/{version}" ] },
+                "ADaMIG": {
+                  "primary": [ "adam/adamig-{version}" ],
+                  "companionByVersion": {
+                    "1-0": [ "sdtmig/3-1-2" ],
+                    "1-1": [ "sdtmig/3-2" ],
+                    "1-3": [ "sdtmig/3-4" ]
+                  }
+                }
+              }
+            }
+            """;
+
+    /** CG0270's check written against ADaMIG 1.0 and 1.3 (two Standards entries). */
+    static final String ADAM_CHECK = RemoteRepo.CHECK_B_TEXT.replace("""
+              - Name: "SDTMIG"
+                Version: "3.4"
+            """, """
+              - Name: "ADaMIG"
+                Version: "1.0"
+              - Name: "ADaMIG"
+                Version: "1.3"
+            """);
+
+    /**
+     * J-a fold 3 (the fold-2 review's two LOWs): the companion products a run's harness is answered
+     * with come from the BRANCH's {@code rules-src/package-standards.json}, through the run service
+     * — not from a job built by hand. A check written against ADaMIG 1.0 and 1.3 wraps a 1-0
+     * scenario with SDTMIG 3.1.2 and a 1-3 scenario with 3.4, and — corpus parity
+     * ({@code AbstractRuleTestSuitesFactory.companions()} answers every pair through
+     * {@code PackageStandardsMap.forPackage}) — a pair the check does not list is answered as the
+     * packaging declares it, never narrowed to the check's own Standards.
+     */
+    @Test
+    void theCompanionsAreTheBranchPackagingsForEveryStandardAndVersion() throws IOException
+    {
+        RunService runs = service("ws-companions", Duration.ofMinutes(2), 1, 1, 0);
+        MapSource source = corpus().put(CorpusText.PACKAGE_STANDARDS, ADAM_PACKAGING);
+        assertTrue(ADAM_CHECK.contains("Version: \"1.3\""), "the fixture check was rewritten");
+        RunService.PreparedRun prepared = runs.prepare(source, RemoteRepo.CHECK_B, ADAM_CHECK, null,
+                RemoteRepo.SCENARIO_B_INVALID, RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        try
+        {
+            CompanionProducts companions = RunExecutor.companionsOf(prepared.job());
+            assertEquals(List.of("standards/sdtmig/3-1-2"),
+                    companions.companionKeys("adamig", "1-0"),
+                    "the harness's tokens find the display-named package");
+            assertEquals(List.of("standards/sdtmig/3-4"),
+                    companions.companionKeys("adamig", "1-3"));
+            assertEquals(List.of("standards/sdtmig/3-2"), companions.companionKeys("adamig", "1-1"),
+                    "a pair the check does not list: as the packaging declares it (corpus parity)");
+            assertEquals(List.of(), companions.companionKeys("adamig", "1-2"),
+                    "a version the packaging does not map declares none");
+            assertEquals(List.of(), companions.companionKeys("sdtmig", "3-4"),
+                    "a standard without a companion table");
+        }
+        finally
+        {
+            RunService.deleteTree(prepared.scratch());
+        }
+        // a branch without the file: the job answers no companion for any pair (never null)
+        RunService.PreparedRun bare = runs.prepare(corpus().remove(CorpusText.PACKAGE_STANDARDS),
+                RemoteRepo.CHECK_B, ADAM_CHECK, null, RemoteRepo.SCENARIO_B_INVALID,
+                RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        try
+        {
+            assertEquals(List.of(),
+                    RunExecutor.companionsOf(bare.job()).companionKeys("adamig", "1-3"));
+        }
+        finally
+        {
+            RunService.deleteTree(bare.scratch());
+        }
     }
 
 

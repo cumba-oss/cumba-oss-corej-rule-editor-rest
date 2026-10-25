@@ -4,7 +4,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import net.cumba.corej.core.RulePackageManifest;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -39,43 +38,30 @@ import org.jspecify.annotations.Nullable;
  *            per package of the authored check ({@code standard-version} key): the datasets the
  *            family's other rules in it report absent — empty unless the scenario carries
  *            {@code #reported-absent} ({@link PackageCoverage})
- * @param packageCompanions
- *            per package of the authored check ({@code standard-version} key, every
- *            {@code Standards} entry): the companion products its packaging declares, as resolved
- *            {@code standards/<id>} keys — what the harness wraps an ADaM {@code #library-ref}
- *            scenario of that {@code (standard, version)} with (J-a fold 2; the corpus answers the
- *            same question from {@code rules-src/package-standards.json})
+ * @param packagingRoot
+ *            the absolute directory the branch's packaging is materialised under, as a module base
+ *            directory ({@code <root>/rules-src/package-standards.json}, absent when the branch has
+ *            none), or {@code null} for a host without packaging data — the worker answers the
+ *            harness's companion products from it for ANY {@code (standard, version)}, through the
+ *            corpus's own reader ({@code PackageStandardsMap.forPackage}; J-a fold 3, corpus
+ *            parity: the fold-2 map answered only the pairs the check lists)
  */
 public record RunJob(String checkYaml, @Nullable String docYaml,
         List<StandardRefJson> packageStandards, String cdtText, String scenarioFile,
         String sidecarRoot, @Nullable String dictionariesDir, @Nullable String storePath,
         @Nullable String engineVersion, @Nullable String family,
-        Map<String, List<String>> packageReported, Map<String, List<String>> packageCompanions)
+        Map<String, List<String>> packageReported, @Nullable String packagingRoot)
 {
 
     public RunJob
     {
         packageStandards = List.copyOf(packageStandards);
-        packageReported = copyOf(packageReported);
-        packageCompanions = copyOf(packageCompanions);
-    }
-
-
-    private static Map<String, List<String>> copyOf(@Nullable Map<String, List<String>> aMap)
-    {
         Map<String, List<String>> copy = new LinkedHashMap<>();
-        if (aMap != null)
+        if (packageReported != null)
         {
-            aMap.forEach((k, v) -> copy.put(k, List.copyOf(v)));
+            packageReported.forEach((k, v) -> copy.put(k, List.copyOf(v)));
         }
-        return Collections.unmodifiableMap(copy);
-    }
-
-
-    /** The {@code standard-version} key of a package, from the harness's or the check's tokens. */
-    public static String packageKey(String aStandard, String aVersion)
-    {
-        return RulePackageManifest.enc(aStandard) + "-" + RulePackageManifest.enc(aVersion);
+        packageReported = Collections.unmodifiableMap(copy);
     }
 
     /** A {@code StandardRef} on the wire ({@code id}, {@code role} as its wire name). */

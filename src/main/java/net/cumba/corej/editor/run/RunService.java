@@ -25,7 +25,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
-import net.cumba.corej.authoring.AuthoredRuleAssembler;
 import net.cumba.corej.core.VersionInfo;
 import net.cumba.corej.core.model.Rule;
 import net.cumba.corej.core.model.StandardRef;
@@ -341,16 +340,11 @@ public final class RunService
         Map<String, List<String>> packageReported = aCdtText.contains(PackageCoverage.DIRECTIVE)
                 ? PackageCoverage.derive(aSource, standards, aCheckPath, check)
                 : Map.of();
-        // the companion products per package of the check (J-a fold 2): a scenario's #library-ref
-        // may name any of the check's versions, and each package declares its own companion
-        Map<String, List<String>> packageCompanions = companionsByPackage(aSource, standards,
-                check);
         Path scratch = Files.createDirectories(runsRoot.resolve(UUID.randomUUID().toString()));
         try
         {
             return new PreparedRun(export(aSource, scratch, aCheckText, docs, refs, aScenarioPath,
-                    aCdtText, PackageCoverage.familyOf(aCheckPath), packageReported,
-                    packageCompanions), scratch);
+                    aCdtText, PackageCoverage.familyOf(aCheckPath), packageReported), scratch);
         }
         catch (IOException | RuntimeException e)
         {
@@ -360,42 +354,9 @@ public final class RunService
     }
 
 
-    /**
-     * Per package of the authored check ({@code standard-version} key): the companion products its
-     * packaging declares ({@code rules-src/package-standards.json} on the branch, {@code COMPANION}
-     * refs as {@code standards/<id>} keys), for every {@code Standards} entry — the editor used to
-     * hand the FIRST package's companions to every scenario, so a CDISC-AD0200 scenario naming
-     * {@code adamig 1-3} was wrapped with ADaMIG 1.0's SDTMIG 3.1.2 where the corpus wraps 3.4.
-     */
-    static Map<String, List<String>> companionsByPackage(CorpusSource aSource,
-            PackageStandards aStandards, @Nullable JsonNode aCheck)
-        throws IOException
-    {
-        Map<String, List<String>> out = new LinkedHashMap<>();
-        if (aCheck == null)
-        {
-            return out;
-        }
-        for (AuthoredRuleAssembler.StandardVersion sv : AuthoredRuleAssembler.standardsOf(aCheck))
-        {
-            List<String> companions = new ArrayList<>();
-            for (StandardRef r : aStandards.of(aSource).forPackage(sv.name(), sv.version()))
-            {
-                if (r.role() == StandardRef.Role.COMPANION)
-                {
-                    companions.add("standards/" + r.id());
-                }
-            }
-            out.putIfAbsent(RunJob.packageKey(sv.name(), sv.version()), List.copyOf(companions));
-        }
-        return out;
-    }
-
-
     private RunJob export(CorpusSource aSource, Path aScratch, String aCheckText,
             @Nullable String aDocs, List<RunJob.StandardRefJson> aRefs, String aScenarioPath,
-            String aCdtText, @Nullable String aFamily, Map<String, List<String>> aPackageReported,
-            Map<String, List<String>> aPackageCompanions)
+            String aCdtText, @Nullable String aFamily, Map<String, List<String>> aPackageReported)
         throws IOException
     {
         String suiteDir = aScenarioPath.substring(0, aScenarioPath.lastIndexOf('/'));
@@ -437,10 +398,21 @@ public final class RunService
             }
             dictionaries = copied == 0 ? null : dir.toString();
         }
+        // J-a fold 3 (corpus parity): the branch's packaging travels as the file itself, at its
+        // module-relative path, so the worker answers the harness's companion products for ANY
+        // (standard, version) through the corpus's own reader — the fold-2 map answered only the
+        // pairs the check lists, where AbstractRuleTestSuitesFactory.companions() answers all
+        String packaging = CorpusText.readOrEmpty(aSource, CorpusText.PACKAGE_STANDARDS);
+        if (!packaging.isBlank())
+        {
+            Path file = aScratch.resolve(CorpusText.PACKAGE_STANDARDS);
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, packaging, StandardCharsets.UTF_8);
+        }
         return new RunJob(aCheckText, aDocs, aRefs, aCdtText, scenarioFile.toString(),
                 aScratch.resolve(CorpusLayout.SCENARIOS).toString(), dictionaries,
                 store.path().map(Path::toString).orElse(null), engineVersion, aFamily,
-                aPackageReported, aPackageCompanions);
+                aPackageReported, aScratch.toString());
     }
 
 

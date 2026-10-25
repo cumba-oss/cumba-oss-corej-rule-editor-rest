@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import net.cumba.corej.authoring.AssembledRule;
 import net.cumba.corej.authoring.AuthoredRuleAssembler;
+import net.cumba.corej.authoring.PackageStandardsMap;
 import net.cumba.corej.authoring.RuleDiagnostic;
 import net.cumba.corej.core.exec.RuleExecutionResult;
 import net.cumba.corej.core.exec.Violation;
@@ -22,7 +23,6 @@ import net.cumba.corej.core.report.json.JsonReportWriter;
 import net.cumba.corej.editor.engine.Analysis;
 import net.cumba.corej.editor.engine.CdtService;
 import net.cumba.corej.editor.engine.EngineStore;
-import java.util.Map;
 import net.cumba.corej.ruletest.cdt.ruletest.CompanionProducts;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestScenario;
@@ -133,10 +133,11 @@ public final class RunExecutor
             return RunReport.stopped("FAIL", REPORTED_ABSENT, uncovered, diagnostics, millis(t0),
                     "inline");
         }
-        // J-a fold R3 MED: the package's companion products travel with the job (its Standards
-        // declaration, StandardRef.Role.COMPANION), so an ADaM #library-ref scenario runs with the
-        // companion SDTMIG exactly as the corpus runs it — without them COREJ-ADAM-0071 r20 FAILed
-        // here and PASSed in the corpus and in production.
+        // J-a fold R3 MED: the packaging's companion products reach the harness (the branch's
+        // package-standards.json, StandardRef.Role.COMPANION, per (standard, version) — fold 3), so
+        // an ADaM #library-ref scenario runs with the companion SDTMIG exactly as the corpus runs
+        // it — without them COREJ-ADAM-0071 r20 FAILed here and PASSed in the corpus and in
+        // production.
         RunEnvironment env = new RunEnvironment(store(aJob.storePath()),
                 aJob.dictionariesDir() == null ? null : Path.of(aJob.dictionariesDir()), sidecars,
                 companionsOf(aJob));
@@ -148,17 +149,41 @@ public final class RunExecutor
 
 
     /**
-     * The job's companion products as the harness asks for them: per {@code (standard, version)}
-     * the scenario's {@code #library-ref} names, the companions the check's package of that version
-     * declares ({@link RunJob#packageCompanions}, built server-side for every {@code Standards}
-     * entry — {@code RunService.companionsByPackage}); a version the check does not declare has
-     * none. J-a fold 2: the first cut answered the FIRST package's companions for every version.
+     * The job's companion products as the harness asks for them, for ANY
+     * {@code (standard, version)} the scenario's {@code #library-ref} names: the {@code COMPANION}
+     * refs the branch's packaging declares for that package
+     * ({@code rules-src/package-standards.json}, materialised under {@link RunJob#packagingRoot} by
+     * {@code RunService.export}), as resolved {@code standards/<id>} keys — the corpus's own answer
+     * ({@code AbstractRuleTestSuitesFactory.companions()}), over the same reader,
+     * {@link PackageStandardsMap#forPackage}. A branch without the file, a job without a packaging
+     * root, or a file the worker cannot read declares no companion (the R10 path; never
+     * {@code null}). J-a fold 3: the fold-2 map answered only the pairs the check lists.
      */
     static CompanionProducts companionsOf(RunJob aJob)
     {
-        Map<String, List<String>> byPackage = aJob.packageCompanions();
-        return (standard, version) -> byPackage.getOrDefault(RunJob.packageKey(standard, version),
-                List.of());
+        String root = aJob.packagingRoot();
+        if (root == null)
+        {
+            return (standard, version) -> List.of();
+        }
+        PackageStandardsMap map;
+        try
+        {
+            map = PackageStandardsMap.loadOrEmpty(Path.of(root));
+        }
+        catch (IOException e)
+        {
+            // the server parsed the same text before exporting it (PackageStandards.forCheck, for
+            // any check that loads), so only a local I/O failure lands here; the run goes on
+            // without companions, loudly
+            LOG.log(System.Logger.Level.WARNING,
+                    () -> "the exported package-standards.json cannot be read: no companions", e);
+            map = PackageStandardsMap.empty();
+        }
+        PackageStandardsMap packaging = map;
+        return (standard, version) -> packaging.forPackage(standard, version).stream()
+                .filter(ref -> ref.role() == StandardRef.Role.COMPANION)
+                .map(ref -> "standards/" + ref.id()).toList();
     }
 
 
