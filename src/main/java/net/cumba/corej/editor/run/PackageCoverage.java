@@ -88,7 +88,7 @@ final class PackageCoverage
      * Per package of the authored check: the datasets the family's other rules in that package
      * report absent. The authored rule's own file is skipped — the buffer stands for it, and the
      * worker adds the buffer's coverage. Only a check whose text names an {@code exists} call is
-     * assembled: a bare presence rule's whole Check is a {@code ds_exists} / {@code ds_not_exists}
+     * assembled: a bare presence rule's whole Check is a {@code ds_exists} / {@code not ds_exists}
      * call, so every other file cannot cover a dataset.
      *
      * @return package key → covered datasets, sorted; one entry per package of the authored check
