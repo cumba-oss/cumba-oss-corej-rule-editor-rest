@@ -318,6 +318,27 @@ jobs:
           echo "$rc" > pitest.rc
           echo "Pitest exit code: $rc"
 
+      # A KILLED mutant can still leave files in the checkout: the minions run
+      # in the repo root, so a mutant that empties or redirects a path writes
+      # there (cumba-license-cli UW9: a mutant made keygen write .spki / .pk8 into
+      # the root). Any untracked or modified file after the mutation run is a
+      # leak and reds here. The CI's own root files (the tee'd maven-*.log,
+      # pitest.rc) are expected; target/ is gitignored. Same step as
+      # cumba-license-cli's.
+      - name: Pitest leaves the checkout clean
+        if: ${{ always() && steps.pitest.conclusion != 'skipped' }}
+        run: |
+          # A failing git status must red, never read as "nothing left".
+          status="$(git status --porcelain --untracked-files=all)" \
+              || { echo "::error::git status failed, the checkout cannot be checked"; exit 1; }
+          left="$(printf '%s\n' "$status" | grep -vE '^(\?\? (maven-[a-z]+\.log|pitest\.rc))?$' || true)"
+          if [ -n "$left" ]; then
+              echo "::error::the mutation run left files in the checkout:"
+              echo "$left"
+              exit 1
+          fi
+          echo "The mutation run left the checkout clean."
+
       - name: Upload Maven Pitest log
         if: ${{ always() }}
         uses: actions/upload-artifact@v3
