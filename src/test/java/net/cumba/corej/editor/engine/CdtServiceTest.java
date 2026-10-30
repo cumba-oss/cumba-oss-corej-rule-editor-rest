@@ -250,4 +250,140 @@ class CdtServiceTest
         assertEquals("#test X domain=AE expect=noViolation\r\n",
                 CdtService.rewriteExpect("#test X domain=AE\r\n", "noViolation"));
     }
+
+
+    @Test
+    void aBareHashLineIsNoDirective()
+    {
+        // "#" alone has no name: it is skipped, never read past its end
+        CdtService.Parsed p = CdtService.parse("""
+                #!RuleTest
+                #
+                #test X expect=noViolation domain=AE
+                dataset AE
+                col A type=Char
+                ---
+                x
+                ---
+                """);
+        assertNull(p.error());
+        assertEquals(List
+                .of(new CdtService.Directive(3, "test", "#test X expect=noViolation domain=AE")),
+                p.directives());
+    }
+
+
+    @Test
+    void theAttributesOfTheBlockAndItsColumnsSurviveTheSplice()
+    {
+        String text = """
+                #!RuleTest
+                #test X expect=noViolation domain=AE
+                dataset AE origin=CRF
+                col A type=Char source=SDTM
+                ---
+                x
+                ---
+                """;
+        CdtService.Dataset ae = CdtService.parse(text).datasets().get(0);
+        assertEquals(Map.of("origin", "CRF"), ae.attrs());
+        assertEquals(Map.of("source", "SDTM"), ae.columns().get(0).attrs());
+        CdtService.Dataset edited = new CdtService.Dataset(ae.name(), ae.label(), ae.attrs(),
+                ae.fence(), ae.columns(), List.of(List.of("x"), List.of("y")));
+        CdtService.Dataset back = CdtService.parse(CdtService.splice(text, edited)).datasets()
+                .get(0);
+        assertEquals(Map.of("origin", "CRF"), back.attrs(), "the dataset's attributes");
+        assertEquals(Map.of("source", "SDTM"), back.columns().get(0).attrs(),
+                "the column's attributes");
+        assertEquals(List.of(List.of("x"), List.of("y")), back.rows());
+    }
+
+
+    @Test
+    void theLineTerminatorIsCrlfWhenTheTextStartsWithOne()
+    {
+        String crlf = "\r\n#test X expect=violation domain=AE\r\ndataset AE\r\n";
+        assertEquals(
+                "\r\n#test X expect=violation domain=AE\r\n#expectViolationCount 1\r\n"
+                        + "dataset AE\r\n",
+                CdtService.withExpectations(crlf, List.of("#expectViolationCount 1")));
+    }
+
+
+    @Test
+    void theTestLineMayBeTheFirstLine()
+    {
+        String text = "#test X expect=violation domain=AE\ndataset AE\n";
+        assertEquals("#test X expect=noViolation domain=AE\ndataset AE\n",
+                CdtService.withExpectations(text, List.of(), "noViolation"));
+        assertEquals("#test X expect=noViolation domain=AE",
+                CdtService.testLineWith(text, "noViolation"));
+    }
+
+
+    @Test
+    void expectationsGoAtTheEndOfATextWithoutABlockOrALibraryLine()
+    {
+        // the last line without a terminator gets one before the expectations follow it
+        assertEquals("#!RuleTest\n#test X expect=violation domain=AE\n#expectViolationCount 1\n",
+                CdtService.withExpectations("#!RuleTest\n#test X expect=violation domain=AE",
+                        List.of("#expectViolationCount 1")));
+        assertEquals("#!RuleTest\n#expectViolationCount 1\n",
+                CdtService.withExpectations("#!RuleTest\n", List.of("#expectViolationCount 1")));
+        // a block on the first line: the expectations go before it
+        assertEquals("#expectViolationCount 1\ndataset AE\n",
+                CdtService.withExpectations("dataset AE\n", List.of("#expectViolationCount 1")));
+    }
+
+
+    @Test
+    void everyLineBreakTheParserKnowsEndsTheLineBeforeTheExpectations()
+    {
+        // the \R class CdtParser splits on: a line ending in any of them gets no second break
+        for (char c : new char[]
+        {
+                0x0D, 0x0A, 0x0B, 0x0C, 0x85, 0x2028, 0x2029
+        })
+        {
+            String br = String.valueOf(c);
+            String text = "#test X expect=violation domain=AE" + br + "dataset AE\n";
+            assertEquals(
+                    "#test X expect=violation domain=AE" + br + "#expectViolationCount 1\n"
+                            + "dataset AE\n",
+                    CdtService.withExpectations(text, List.of("#expectViolationCount 1")),
+                    "after U+" + Integer.toHexString(br.charAt(0)));
+        }
+    }
+
+
+    @Test
+    void noViolationAdmitsOnlyAZeroCount()
+    {
+        String text = RemoteRepo.SCENARIO_B_INVALID_TEXT;
+        String zero = CdtService.withExpectations(text, List.of("#expectViolationCount 0"),
+                "noViolation");
+        assertTrue(zero.startsWith("#!RuleTest\n#test CDISC-CG0270 expect=noViolation domain=AE\n"
+                + "#expectViolationCount 0\ndataset AE"), zero);
+        assertEquals("BAD_REQUEST", assertThrows(EditorException.class, () -> CdtService
+                .withExpectations(text, List.of("#expectViolationCount 2"), "noViolation")).code());
+    }
+
+
+    @Test
+    void aTextWithoutATestLineHasNoneToRewrite()
+    {
+        // no #test line and no block to stop the scan: it ends at the last line
+        EditorException none = assertThrows(EditorException.class,
+                () -> CdtService.withExpectations("#!RuleTest\n", List.of(), "violation"));
+        assertEquals("BAD_REQUEST", none.code());
+        assertNull(CdtService.testLineWith("#!RuleTest\n#note x\n", "violation"));
+    }
+
+
+    @Test
+    void aLineOfOnlyABreakGetsTheToken()
+    {
+        assertEquals(" expect=violation\n", CdtService.rewriteExpect("\n", "violation"));
+        assertEquals(" expect=violation", CdtService.rewriteExpect("", "violation"));
+    }
 }
