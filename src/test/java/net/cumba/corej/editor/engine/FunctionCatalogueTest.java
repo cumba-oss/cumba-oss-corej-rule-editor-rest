@@ -175,6 +175,34 @@ class FunctionCatalogueTest
 
 
     @Test
+    void theCatalogueIsSortedByName()
+    {
+        List<String> names = FunctionCatalogue.build("").stream().map(FunctionInfo::name).toList();
+        assertEquals(names.stream().sorted().toList(), names,
+                "registry functions and accessors interleaved by name");
+    }
+
+
+    @Test
+    void aRegistrySignatureMarksCollectorsAndOptionalParameters()
+    {
+        Map<String, FunctionInfo> all = byName(FunctionCatalogue.build(""));
+        assertEquals("printf(format, ...args?)", all.get("printf").signature());
+        assertEquals("lpad(x, width, fill?)", all.get("lpad").signature());
+    }
+
+
+    @Test
+    void theGuidesOwnAccessorSignatureWins()
+    {
+        // a guide signature that is not the fallback form is the one shown
+        Map<String, FunctionInfo> all = byName(FunctionCatalogue
+                .build(GUIDE.replace("`var_label([x,] [level])`", "`var_label(x)`")));
+        assertEquals("var_label(x)", all.get("var_label").signature());
+    }
+
+
+    @Test
     void theCallableNamesAreTheRegistryAndTheAccessors()
     {
         Set<String> names = FunctionCatalogue.callableNames();

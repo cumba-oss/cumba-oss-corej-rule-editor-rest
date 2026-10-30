@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -684,5 +685,21 @@ class RuleAnalyserTest
                     RemoteRepo.CHECK_B, withJoins(RemoteRepo.CHECK_B_TEXT, JOIN_DM), null);
             assertEquals(List.of(new Analysis.Joined("DM", "inner", List.of())), joined.joined());
         }
+    }
+
+
+    @Test
+    void aParkedRuleThatDoesNotLoadStillShowsItsAuthorities() throws IOException
+    {
+        ObjectMapper json = new ObjectMapper();
+        Analysis.Derived cited = RuleAnalyser
+                .parkedDerived(json.readTree("{\"Authorities\":[{\"Organization\":\"CDISC\"}]}"));
+        assertNotNull(cited.authorities());
+        assertTrue(String.valueOf(cited.authorities()).contains("CDISC"),
+                String.valueOf(cited.authorities()));
+        assertEquals("NONE", cited.sensitivityConfidence());
+        assertNull(RuleAnalyser.parkedDerived(json.readTree("{}")).authorities());
+        assertNull(
+                RuleAnalyser.parkedDerived(json.readTree("{\"Authorities\":null}")).authorities());
     }
 }

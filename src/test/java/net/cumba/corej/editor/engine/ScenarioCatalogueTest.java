@@ -92,4 +92,15 @@ class ScenarioCatalogueTest
         assertNull(s.expectViolationCount());
         assertEquals(List.of("AE"), s.datasets());
     }
+
+
+    @Test
+    void anEmptyQuotedValueIsTheEmptyString()
+    {
+        ScenarioCatalogue.Scenario s = ScenarioCatalogue.describe("x.cdt", "p/x.cdt",
+                "#test X expect=\"\" domain=\"AE\"\n#expectViolationAt row=1\n", 0);
+        assertEquals("", s.expect(), "the two quotes are the quoting, nothing is left");
+        assertEquals("AE", s.domain());
+        assertEquals(1, s.expectViolationAtCount());
+    }
 }
