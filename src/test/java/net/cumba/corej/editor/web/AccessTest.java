@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -192,5 +193,46 @@ class AccessTest
         assertNull(failure.get());
         assertTrue(first.isRetired());
         assertFalse(ranOn.get().isRetired());
+    }
+
+
+    @Test
+    void anInterruptedWaitForTheLockIsBusyAndKeepsTheInterrupt() throws IOException
+    {
+        SessionUser user = new SessionUser(USER, "mw", "Michael", "mw@x.test", AccessMode.EDIT,
+                "main");
+        service.workspace(USER, "main", null); // cloned before the interrupt is raised
+        AtomicBoolean ran = new AtomicBoolean();
+        EditorException e;
+        boolean stillInterrupted;
+        Thread.currentThread().interrupt();
+        try
+        {
+            e = assertThrows(EditorException.class,
+                    () -> access.workspace(user, request(), (ws, c) -> ran.getAndSet(true)));
+        }
+        finally
+        {
+            stillInterrupted = Thread.interrupted();
+        }
+        assertTrue(stillInterrupted, "the interrupt is restored for the caller");
+        assertEquals(Access.WORKSPACE_BUSY, e.code());
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, e.status());
+        assertFalse(ran.get());
+    }
+
+
+    @Test
+    void withoutASessionAndWithoutTheAnonymousSnapshotEveryReadIs401()
+    {
+        MockHttpServletRequest none = new MockHttpServletRequest("GET", "/api/tree");
+        EditorException read = assertThrows(EditorException.class,
+                () -> access.read(null, none, v -> "read"));
+        assertEquals(HttpStatus.UNAUTHORIZED, read.status());
+        assertEquals("UNAUTHENTICATED", read.code());
+        assertTrue(read.getMessage().contains("no anonymous read access"), read.getMessage());
+        EditorException reader = assertThrows(EditorException.class,
+                () -> access.requireReader(null));
+        assertEquals("UNAUTHENTICATED", reader.code());
     }
 }

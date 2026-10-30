@@ -95,4 +95,49 @@ class ClientAddressTest
         assertFalse(c.trustedPeer(named), "only an IP literal");
         assertFalse(new ClientAddress(List.of()).trustedPeer(proxy), "an empty list trusts none");
     }
+
+
+    @Test
+    void prefixLengthsAreInclusiveAtBothEnds()
+    {
+        // 0 trusts every address of the family, the full length exactly one address
+        ClientAddress all = new ClientAddress(List.of("0.0.0.0/0"));
+        assertEquals("ipv4:203.0.113.7", all.key("10.1.2.3", List.of("203.0.113.7")),
+                "a /0 trusts the peer, so the forwarded hop is the client");
+        ClientAddress one = new ClientAddress(List.of("10.0.0.1/32"));
+        assertEquals("ipv4:203.0.113.7", one.key("10.0.0.1", List.of("203.0.113.7")));
+        assertEquals("ipv4:10.0.0.2", one.key("10.0.0.2", List.of("203.0.113.7")),
+                "a /32 is that address only");
+        assertThrows(IllegalArgumentException.class, () -> ClientAddress.block("10.0.0.0/-1"));
+    }
+
+
+    @Test
+    void aBlockNeverContainsAnAddressOfTheOtherFamily()
+    {
+        ClientAddress v4 = new ClientAddress(List.of("0.0.0.0/0"));
+        assertEquals("ipv6:20010db800010002::/64",
+                v4.key("2001:db8:1:2::1", List.of("203.0.113.7")),
+                "an IPv6 peer is not in an IPv4 block: its forwarded header is not believed");
+    }
+
+
+    @Test
+    void onlyAFullyBracketedLiteralLosesItsBrackets()
+    {
+        assertEquals("2001:db8:0:0:0:0:0:5",
+                ClientAddress.literal("[2001:db8::5]").getHostAddress());
+        assertNull(ClientAddress.literal("[10.0.0.1x"), "an opening bracket alone strips nothing");
+        assertNull(ClientAddress.literal("10.0.0.1]"), "a closing bracket alone strips nothing");
+        assertNull(ClientAddress.literal("[]"));
+    }
+
+
+    @Test
+    void aPeerThatIsNoAddressIsItsOwnKey()
+    {
+        // a unix-socket or otherwise non-IP peer: keyed by its text, never resolved
+        ClientAddress c = new ClientAddress(List.of("10.0.0.0/8"));
+        assertEquals("peer:proxy.example.org", c.key(" Proxy.Example.ORG ", List.of("10.0.0.1")));
+    }
 }
