@@ -52,4 +52,16 @@ class OverlaySourceTest
         s.read("a/x.yaml").orElseThrow()[0] = 'X';
         assertArrayEquals(bytes("new!"), s.read("a/x.yaml").orElseThrow());
     }
+
+
+    @Test
+    void anOverlayPathWithAnEmptySegmentBringsNoEntry() throws IOException
+    {
+        MapSource base = new MapSource(Map.of("a/x.yaml", "x"));
+        Map<String, Optional<byte[]>> overlay = new TreeMap<>();
+        overlay.put("a//odd.yaml", Optional.of(bytes("o")));
+        overlay.put("a/", Optional.of(bytes("p")));
+        assertEquals(List.of(new CorpusSource.TreeEntry("x.yaml", false, 1)),
+                new OverlaySource(base, overlay).list("a"));
+    }
 }

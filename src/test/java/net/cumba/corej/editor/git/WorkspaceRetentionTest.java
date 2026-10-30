@@ -3,6 +3,7 @@ package net.cumba.corej.editor.git;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -16,11 +17,17 @@ import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.testing.RemoteRepo;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -285,5 +292,181 @@ class WorkspaceRetentionTest
         }
         assertTrue(Files.readString(config).contains("U8"), "the identity, under the lock");
         assertNotEquals(FileTime.from(Instant.EPOCH), Files.getLastModifiedTime(marker));
+    }
+
+    /** What a {@code System.Logger} records (it is backed by java.util.logging here). */
+    static final class LogCapture extends Handler implements AutoCloseable
+    {
+
+        private final Logger logger;
+
+        private final @Nullable Level previous;
+
+        final List<LogRecord> records = new CopyOnWriteArrayList<>();
+
+        LogCapture(Class<?> aSource)
+        {
+            logger = Logger.getLogger(aSource.getName());
+            previous = logger.getLevel();
+            logger.setLevel(Level.ALL);
+            logger.addHandler(this);
+        }
+
+
+        @Override
+        public void publish(LogRecord aRecord)
+        {
+            records.add(aRecord);
+        }
+
+
+        @Override
+        public void flush()
+        {
+            // records are kept in memory
+        }
+
+
+        @Override
+        public void close()
+        {
+            logger.removeHandler(this);
+            logger.setLevel(previous);
+        }
+    }
+
+    @Test
+    void theScheduledSweepLogsItsOutcomeInMebibytes() throws IOException
+    {
+        Workspace ws = open(8);
+        // three MiB of untracked weight, so the logged figure is no rounding accident
+        Files.write(ws.directory().resolve("weight.bin"), new byte[3 * 1024 * 1024]);
+        long bytes = WorkspaceRetention.size(service.directoryFor(8));
+        try (LogCapture log = new LogCapture(WorkspaceRetention.class))
+        {
+            new WorkspaceRetention(service, Duration.ofDays(90)).scheduledSweep();
+            assertEquals(1, log.records.size());
+            LogRecord r = log.records.get(0);
+            assertEquals(Level.INFO, r.getLevel());
+            assertTrue(r.getMessage().startsWith("workspace retention:"), r.getMessage());
+            assertArrayEquals(new Object[]
+            {
+                    0, 1, bytes / (1024 * 1024)
+            }, r.getParameters());
+            assertEquals(3L, bytes / (1024 * 1024), "precondition: three whole MiB");
+        }
+    }
+
+
+    @Test
+    void aFailedScheduledSweepIsLoggedNotThrown() throws IOException
+    {
+        // a numbered directory that is no workspace cannot be opened: the sweep fails
+        Files.createDirectories(service.directoryFor(77));
+        try (LogCapture log = new LogCapture(WorkspaceRetention.class))
+        {
+            new WorkspaceRetention(service, Duration.ofDays(1)).scheduledSweep();
+            assertEquals(1, log.records.size());
+            LogRecord r = log.records.get(0);
+            assertEquals(Level.WARNING, r.getLevel());
+            assertEquals("workspace retention sweep failed", r.getMessage());
+            assertInstanceOf(IOException.class, r.getThrown());
+            assertTrue(r.getThrown().getMessage().startsWith("opening the workspace of user 77"),
+                    r.getThrown().getMessage());
+        }
+    }
+
+
+    @Test
+    void aSweepLeavesNoLockHeld() throws IOException
+    {
+        Workspace ws = open(8);
+        new WorkspaceRetention(service, Duration.ofDays(90)).sweep(Instant.now());
+        assertFalse(ws.lock().isLocked(), "the check released the lock it took");
+    }
+
+
+    @Test
+    void theSizeCountsFilesOnly() throws IOException
+    {
+        Path dir = Files.createDirectories(tmp.resolve("sized").resolve("sub"));
+        Files.write(dir.resolve("a.bin"), new byte[10]);
+        Files.write(dir.getParent().resolve("b.bin"), new byte[5]);
+        assertEquals(15, WorkspaceRetention.size(dir.getParent()));
+        assertEquals(0, WorkspaceRetention.size(tmp.resolve("nowhere")));
+    }
+
+
+    @Test
+    void aWorkspaceOnlyOnDiskIsSweptAfterARestart() throws IOException
+    {
+        open(8);
+        service.closeAll();
+        WorkspaceService restarted = new WorkspaceService(tmp.resolve("workspaces"), remote.url());
+        try
+        {
+            WorkspaceRetention.Report r = new WorkspaceRetention(restarted, Duration.ofDays(1))
+                    .sweep(Instant.now().plus(Duration.ofDays(400)));
+            assertEquals(List.of(8L), r.deleted());
+            assertFalse(Files.exists(restarted.directoryFor(8)));
+        }
+        finally
+        {
+            restarted.closeAll();
+        }
+    }
+
+
+    @Test
+    void aWorkspaceThatCannotBeOpenedFailsByItsUser() throws IOException
+    {
+        Files.createDirectories(service.directoryFor(77));
+        IOException e = assertThrows(IOException.class, () -> service.openQuietly(77));
+        assertTrue(e.getMessage().startsWith("opening the workspace of user 77 failed"),
+                e.getMessage());
+    }
+
+
+    @Test
+    void aWorkspaceOnlyOnDiskCanBeDeleted() throws IOException
+    {
+        open(9);
+        service.closeAll();
+        WorkspaceService restarted = new WorkspaceService(tmp.resolve("workspaces"), remote.url());
+        try
+        {
+            restarted.delete(9);
+            assertFalse(Files.exists(restarted.directoryFor(9)));
+            assertEquals(List.of(), restarted.userIdsOnDisk());
+        }
+        finally
+        {
+            restarted.closeAll();
+        }
+    }
+
+
+    @Test
+    void closeAllForgetsTheWorkspacesAndReleasesTheirFiles() throws IOException
+    {
+        Workspace ws = open(8);
+        String prefix = WorkspaceTest.prefixOf(ws.directory());
+        assertTrue(WorkspaceTest.openFilesUnder(prefix) > 0, "precondition: a pack is open");
+        service.closeAll();
+        assertEquals(null, service.peek(8), "forgotten");
+        assertEquals(0, WorkspaceTest.openFilesUnder(prefix), "closed");
+        assertTrue(Files.exists(service.directoryFor(8)), "the directory stays on disk");
+    }
+
+
+    @Test
+    void aDeletedWorkspaceReleasesItsFiles() throws IOException
+    {
+        Workspace ws = open(8);
+        String prefix = WorkspaceTest.prefixOf(ws.directory());
+        assertTrue(WorkspaceTest.openFilesUnder(prefix) > 0, "precondition: a pack is open");
+        service.delete(8);
+        assertEquals(0, WorkspaceTest.openFilesUnder(prefix),
+                "nothing of the deleted tree stays open");
     }
 }

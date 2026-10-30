@@ -2,16 +2,23 @@ package net.cumba.corej.editor.git;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,6 +30,7 @@ import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.StoredConfig;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -599,7 +607,7 @@ class WorkspaceTest
         ws.setIdentity("Michael", "mw@example.test");
         StoredConfig c = Git.open(ws.directory().toFile()).getRepository().getConfig();
         assertEquals("Michael", c.getString("user", null, "name"));
-        assertTrue(ws.lastUsed().isAfter(java.time.Instant.EPOCH));
+        assertTrue(ws.lastUsed().isAfter(Instant.EPOCH));
         assertFalse(ws.status().paths().contains(Workspace.LAST_USED_MARKER),
                 "nothing the editor keeps shows in git status");
     }
@@ -635,13 +643,13 @@ class WorkspaceTest
     static final class BlackHole implements AutoCloseable
     {
 
-        private final java.net.ServerSocket server;
+        private final ServerSocket server;
 
         private final List<java.net.Socket> held = new java.util.ArrayList<>();
 
         BlackHole() throws IOException
         {
-            server = new java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress());
+            server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
             Thread acceptor = new Thread(this::acceptForever);
             acceptor.setDaemon(true);
             acceptor.start();
@@ -704,5 +712,149 @@ class WorkspaceTest
             long seconds = (System.nanoTime() - t0) / 1_000_000_000L;
             assertTrue(seconds < 60, "the 2 s transport timeout ended it: " + seconds + " s");
         }
+    }
+
+    // ---- resources, last use, deletions, transport failures -------------------------------
+
+
+    /**
+     * The file descriptors this JVM holds open under {@code aPrefix} (Linux {@code /proc}); the
+     * test is skipped where there is no {@code /proc}. A deleted file still counts: its link reads
+     * {@code <path> (deleted)}.
+     */
+    static long openFilesUnder(String aPrefix) throws IOException
+    {
+        Path fds = Path.of("/proc/self/fd");
+        Assumptions.assumeTrue(Files.isDirectory(fds), "needs /proc (Linux)");
+        long n = 0;
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(fds))
+        {
+            for (Path fd : entries)
+            {
+                if (target(fd).startsWith(aPrefix))
+                {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+
+    /** What a descriptor link points at; empty when it was closed while the list was read. */
+    private static String target(Path aFd)
+    {
+        try
+        {
+            return Files.readSymbolicLink(aFd).toString();
+        }
+        catch (IOException e)
+        {
+            return "";
+        }
+    }
+
+
+    /** The prefix {@link #openFilesUnder} matches for everything inside {@code aDir}. */
+    static String prefixOf(Path aDir) throws IOException
+    {
+        return aDir.toRealPath() + File.separator;
+    }
+
+
+    @Test
+    void closingTheWorkspaceReleasesItsFiles() throws IOException
+    {
+        String prefix = prefixOf(ws.directory());
+        assertTrue(openFilesUnder(prefix) > 0, "precondition: the clone keeps its pack open");
+        ws.close();
+        assertEquals(0, openFilesUnder(prefix));
+    }
+
+
+    @Test
+    void aCloneThatFailsAfterItsFetchReleasesItsFiles() throws IOException
+    {
+        Path dir = tmp.resolve("ws-no-branch");
+        assertThrows(IOException.class,
+                () -> Workspace.create(dir, remote.url(), "nope", null, hooks));
+        assertEquals(0, openFilesUnder(prefixOf(dir)));
+    }
+
+
+    @Test
+    void aCloneWhoseRepositoryCannotEvenBeCreatedIsAnIoFailure() throws IOException
+    {
+        // .git is a plain file: the init itself fails, before there is anything to close
+        Path dir = Files.createDirectories(tmp.resolve("ws-blocked"));
+        Files.writeString(dir.resolve(".git"), "not a repository\n");
+        IOException e = assertThrows(IOException.class,
+                () -> Workspace.create(dir, remote.url(), "main", null, hooks));
+        assertTrue(e.getMessage().startsWith("cloning " + remote.url() + " failed"),
+                e.getMessage());
+    }
+
+
+    @Test
+    void lastUseIsTheMarkersTimeElseTheDirectorys() throws IOException
+    {
+        Instant marked = Instant.parse("2024-01-02T03:04:05Z");
+        Path marker = ws.directory().resolve(".git").resolve(Workspace.LAST_USED_MARKER);
+        Files.setLastModifiedTime(marker, FileTime.from(marked));
+        assertEquals(marked, ws.lastUsed());
+        Files.delete(marker);
+        Instant dir = Instant.parse("2023-05-06T07:08:09Z");
+        Files.setLastModifiedTime(ws.directory(), FileTime.from(dir));
+        assertEquals(dir, ws.lastUsed(), "no marker: the directory's time");
+    }
+
+
+    @Test
+    void aDeletedBranchLeavesNoPushRecordOnDisk() throws IOException
+    {
+        onFeatureWithOneCommit();
+        ws.push(null);
+        ws.switchBranch("main");
+        Path config = ws.directory().resolve(".git").resolve("config");
+        assertTrue(Files.readString(config).contains(Workspace.PUSHED_SECTION + " \"feature\""),
+                "precondition: the push is recorded");
+        ws.deleteBranch("feature");
+        String saved = Files.readString(config);
+        assertFalse(saved.contains(Workspace.PUSHED_SECTION + " \"feature\""), saved);
+        assertFalse(saved.contains("[branch \"feature\"]"), saved);
+    }
+
+
+    @Test
+    void aDeletedFileIsCommittedAsADeletion() throws IOException
+    {
+        ws.createBranch("feature", null);
+        Files.delete(ws.directory().resolve(RemoteRepo.CHECK_A));
+        ws.commit("drop A", "Michael", "mw@example.test");
+        assertTrue(ws.status().isClean(), ws.status().toString());
+        assertTrue(ws.headSnapshot().read(RemoteRepo.CHECK_A).isEmpty(),
+                "HEAD no longer holds the file");
+        assertTrue(ws.headSnapshot().read(RemoteRepo.CHECK_B).isPresent(), "the others stay");
+    }
+
+
+    @Test
+    void anUnreachableRemoteIsAForgeFailureWithItsCause() throws IOException
+    {
+        int port;
+        try (ServerSocket closed = new ServerSocket(0, 1, InetAddress.getLoopbackAddress()))
+        {
+            port = closed.getLocalPort();
+        }
+        try (Git git = Git.open(ws.directory().toFile()))
+        {
+            StoredConfig c = git.getRepository().getConfig();
+            c.setString("remote", Workspace.ORIGIN, "url",
+                    "http://127.0.0.1:" + port + "/acme/rules.git");
+            c.save();
+        }
+        EditorException e = refused("FORGE_UNAVAILABLE", () -> ws.fetch(null));
+        assertInstanceOf(org.eclipse.jgit.api.errors.TransportException.class, e.getCause());
+        assertTrue(e.getMessage().startsWith("git fetch failed: "), e.getMessage());
     }
 }

@@ -2,6 +2,7 @@ package net.cumba.corej.editor.git;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -10,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.logging.LogRecord;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.corpus.CorpusLayout;
 import net.cumba.corej.editor.testing.FakeForge;
@@ -158,5 +160,61 @@ class AnonymousCloneTest
         broken.start();
         assertFalse(broken.available(), "a missing branch logs and serves nothing");
         broken.stop();
+    }
+
+
+    @Test
+    void goingPrivateIsLoggedOnceAsTheModeSwitchesOff()
+    {
+        clone = new AnonymousClone(props, forge);
+        clone.start();
+        assertTrue(clone.available());
+        forge.setAnonymouslyReadable(false);
+        try (WorkspaceRetentionTest.LogCapture log = new WorkspaceRetentionTest.LogCapture(
+                AnonymousClone.class))
+        {
+            clone.refresh();
+            clone.refresh();
+            assertEquals(1, log.records.size(), "the switch is logged, the state is not repeated");
+            assertEquals(java.util.logging.Level.WARNING, log.records.get(0).getLevel());
+            assertTrue(log.records.get(0).getMessage().startsWith("anonymous read disabled"),
+                    log.records.get(0).getMessage());
+            assertEquals(remote.url(), log.records.get(0).getParameters()[0]);
+        }
+    }
+
+
+    @Test
+    void stoppingReleasesTheClonesFiles() throws IOException
+    {
+        clone = new AnonymousClone(props, forge);
+        clone.start();
+        String prefix = WorkspaceTest
+                .prefixOf(tmp.resolve("workspaces").resolve(AnonymousClone.DIR));
+        assertTrue(clone.snapshot().orElseThrow().source().exists(RemoteRepo.CHECK_A));
+        assertTrue(WorkspaceTest.openFilesUnder(prefix) > 0, "precondition: a pack is open");
+        clone.stop();
+        assertEquals(0, WorkspaceTest.openFilesUnder(prefix));
+    }
+
+
+    @Test
+    void aFailedRefreshIsLoggedWithItsCause()
+    {
+        props.getRepository().setDefaultBranch("nope");
+        clone = new AnonymousClone(props, forge);
+        try (WorkspaceRetentionTest.LogCapture log = new WorkspaceRetentionTest.LogCapture(
+                AnonymousClone.class))
+        {
+            clone.start();
+            assertFalse(clone.available());
+            assertEquals(1, log.records.size());
+            LogRecord r = log.records.get(0);
+            assertEquals(java.util.logging.Level.WARNING, r.getLevel());
+            assertTrue(r.getMessage().startsWith("anonymous clone refresh failed: "),
+                    r.getMessage());
+            assertTrue(r.getMessage().contains("refs/heads/nope"), r.getMessage());
+            assertInstanceOf(GitAPIException.class, r.getThrown());
+        }
     }
 }
