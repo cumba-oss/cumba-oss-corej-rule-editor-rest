@@ -239,4 +239,35 @@ class BrandResourceConfigTest
                     cause.getMessage());
         });
     }
+
+
+    @Test
+    void theUnknownNameMessageNamesTheDirectoryOnlyWhenOneIsConfigured() throws IOException
+    {
+        external("acme");
+        Path brands = tmp.resolve("brands");
+        IllegalStateException with = assertThrows(IllegalStateException.class,
+                () -> BrandResourceConfig.resolve(brand("nope", brands.toString()),
+                        new DefaultResourceLoader()));
+        assertTrue(with.getMessage().contains(
+                "has no brand.css under " + brands.toAbsolutePath() + " and is not packaged"),
+                with.getMessage());
+        IllegalStateException without = assertThrows(IllegalStateException.class,
+                () -> BrandResourceConfig.resolve(brand("nope", null),
+                        new DefaultResourceLoader()));
+        assertTrue(without.getMessage().contains("has no brand.css and is not packaged"),
+                without.getMessage());
+    }
+
+
+    @Test
+    void onlyAFolderWithABrandCssIsABrand() throws IOException
+    {
+        external("acme");
+        Path brands = tmp.resolve("brands");
+        Files.createDirectories(brands.resolve("half-done"));
+        Files.writeString(brands.resolve("README.md"), "not a brand", StandardCharsets.UTF_8);
+        assertEquals(List.of("acme", "neutral", "p300"),
+                BrandResourceConfig.available(brands, new DefaultResourceLoader()));
+    }
 }

@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import net.cumba.corej.editor.config.RepositoryCoordinates;
 import net.cumba.corej.editor.error.EditorException;
 import net.cumba.corej.editor.testing.FakeForgeServer;
@@ -178,7 +180,58 @@ class GiteaClientTest
     void credentialsNeverPrintTheToken()
     {
         assertFalse(CREDS.toString().contains("t0k3n"), CREDS.toString());
+        assertEquals("ForgeCredentials[login=mw, token=***]", CREDS.toString(),
+                "the login stays readable in a log line");
         assertThrows(IllegalArgumentException.class, () -> new ForgeCredentials("mw", " "));
         assertThrows(IllegalArgumentException.class, () -> new GiteaClient(" "));
+    }
+
+
+    @Test
+    void aRedirectIsNoAnswer()
+    {
+        // only 2xx is a document; a 3xx is never followed and never parsed
+        server.on("/api/v1/user", 300, "{\"id\":8,\"login\":\"mw\"}");
+        assertEquals("FORGE_UNAVAILABLE",
+                assertThrows(EditorException.class, () -> client.user(CREDS)).code());
+    }
+
+
+    @Test
+    void aTrailingSlashOnTheCloneUrlIsDroppedForTheProbes()
+    {
+        RepositoryCoordinates slashed = RepositoryCoordinates
+                .parse(server.baseUrl() + "/acme/rules.git/", true, false);
+        server.on("/acme/rules.git/info/refs?service=git-upload-pack", 200,
+                "001e# service=git-upload-pack\n0000");
+        assertTrue(client.anonymouslyReadable(slashed));
+        assertEquals("/acme/rules.git/info/refs?service=git-upload-pack",
+                server.seen().get(0).path());
+    }
+
+
+    @Test
+    void anInterruptedCallIsUnavailableAndKeepsTheInterrupt() throws IOException
+    {
+        // a forge that accepts the connection and never answers: the call waits until interrupted
+        try (ServerSocket silent = new ServerSocket(0, 1, InetAddress.getLoopbackAddress()))
+        {
+            GiteaClient c = new GiteaClient(
+                    "http://127.0.0.1:" + silent.getLocalPort() + "/api/v1");
+            EditorException e;
+            boolean stillInterrupted;
+            Thread.currentThread().interrupt();
+            try
+            {
+                e = assertThrows(EditorException.class, () -> c.user(CREDS));
+            }
+            finally
+            {
+                stillInterrupted = Thread.interrupted();
+            }
+            assertTrue(stillInterrupted, "the interrupt is restored for the caller");
+            assertEquals("FORGE_UNAVAILABLE", e.code());
+            assertTrue(e.getMessage().contains("was interrupted"), e.getMessage());
+        }
     }
 }

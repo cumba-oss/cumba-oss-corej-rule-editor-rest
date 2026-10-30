@@ -97,4 +97,52 @@ class RepositoryCoordinatesTest
                 () -> RepositoryCoordinates.parse("ssh://git@host/a/b.git"));
         assertTrue(e.getMessage().contains("https"), e.getMessage());
     }
+
+
+    @Test
+    void aRefusedUrlIsNamedInTheMessage()
+    {
+        // the message names the URL as configured, so the operator sees what was refused
+        IllegalArgumentException http = assertThrows(IllegalArgumentException.class,
+                () -> RepositoryCoordinates.parse("http://forge.example.test/acme/rules.git"));
+        assertTrue(http.getMessage().endsWith(": http://forge.example.test/acme/rules.git"),
+                http.getMessage());
+    }
+
+
+    @Test
+    void aRefusedCredentialIsReplacedButHostPortAndPathStay()
+    {
+        assertEquals(
+                "editor.repository.url must not carry credentials (user-info): "
+                        + "https://***@forge.example.test:8443/acme/rules.git",
+                assertThrows(IllegalArgumentException.class,
+                        () -> RepositoryCoordinates
+                                .parse("https://mw:s3cret@forge.example.test:8443/acme/rules.git"))
+                                        .getMessage());
+        assertEquals(
+                "editor.repository.url must not carry credentials (user-info): "
+                        + "https://***@forge.example.test/acme/rules.git",
+                assertThrows(IllegalArgumentException.class,
+                        () -> RepositoryCoordinates
+                                .parse("https://mw:s3cret@forge.example.test/acme/rules.git"))
+                                        .getMessage(),
+                "no port: none is invented");
+        assertEquals(
+                "editor.repository.url must not carry credentials (user-info): "
+                        + "https://***@forge.example.test:0/acme/rules.git",
+                assertThrows(IllegalArgumentException.class,
+                        () -> RepositoryCoordinates
+                                .parse("https://mw:s3cret@forge.example.test:0/acme/rules.git"))
+                                        .getMessage(),
+                "port 0 is an explicit port");
+    }
+
+
+    @Test
+    void anExplicitPortZeroStaysInTheWebBase()
+    {
+        assertEquals("https://forge.example.test:0", RepositoryCoordinates
+                .parse("https://forge.example.test:0/acme/rules.git").webBase());
+    }
 }
