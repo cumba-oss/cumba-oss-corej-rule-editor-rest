@@ -270,20 +270,18 @@ class RunServiceProcessTest
     void theWorkersErrorOutputReachesTheServerLog() throws IOException
     {
         // "the server log has its output": the stderr pump is drained before the warning is
-        // written, also when the output comes after the exit; the configured tail is kept whole
+        // written, also when the output comes after the exit; the configured tail is kept whole.
+        // One write: the JDK closes a dead process's pipe as soon as its pump is between reads.
+        String said = "x".repeat(1000) + " the worker said this";
         EditorProperties p = scripted(
-                "(exec 1>&-; sleep 1; head -c 1000 /dev/zero | tr '\\0' x >&2;"
-                        + " echo ' the worker said this' >&2) &\nsleep 0.5\nexit 2",
+                "(exec 1>&-; sleep 1; echo '" + said + "' >&2) &\nsleep 0.5\nexit 2",
                 Duration.ofSeconds(30));
         p.getRun().setWorkerLogBytes(2048);
         RunService runs = service(p);
         AtomicReference<RunReport> r = new AtomicReference<>();
         List<String> logged = logged(() -> r.set(run(runs, RemoteRepo.SCENARIO_B_INVALID_TEXT)));
         assertEquals("WORKER_FAILED", r.get().code());
-        assertTrue(
-                logged.contains(
-                        "run worker exit 2: " + "x".repeat(1000) + " the worker said this\n"),
-                logged.toString());
+        assertTrue(logged.contains("run worker exit 2: " + said + "\n"), logged.toString());
     }
 
 
