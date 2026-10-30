@@ -1,5 +1,6 @@
 package net.cumba.corej.editor.run;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -10,7 +11,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import net.cumba.corej.editor.config.EditorProperties;
@@ -126,6 +130,30 @@ class RunServiceTest
     }
 
 
+    /** The processes this JVM started that still run. */
+    static Set<Long> children()
+    {
+        Set<Long> pids = new HashSet<>();
+        ProcessHandle.current().children().forEach(h -> pids.add(h.pid()));
+        return pids;
+    }
+
+
+    /**
+     * Waits (bounded) until this JVM runs a process it did not run at {@code aBefore}: the run's
+     * worker is started, so its export is done and it holds its pool slot.
+     */
+    static void awaitWorker(Set<Long> aBefore) throws InterruptedException
+    {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        while (ProcessHandle.current().children().allMatch(h -> aBefore.contains(h.pid())))
+        {
+            assertTrue(System.nanoTime() < deadline, "no worker started");
+            Thread.sleep(10);
+        }
+    }
+
+
     @Test
     void aWorkerJudgesTheScenarioAndTheScratchIsCleanedUp() throws IOException
     {
@@ -148,15 +176,16 @@ class RunServiceTest
     @Test
     void aCatastrophicRegexIsKilledAtTheTimeout() throws IOException
     {
-        RunService runs = service("ws-timeout", Duration.ofSeconds(4), 1, 1, 0);
+        RunService runs = service("ws-timeout", Duration.ofSeconds(2), 1, 1, 0);
         long t0 = System.nanoTime();
         RunReport r = runs.run(corpus(), RemoteRepo.CHECK_B, CATASTROPHIC, null,
                 RemoteRepo.SCENARIO_B_INVALID, SLOW_SCENARIO, null);
-        long seconds = (System.nanoTime() - t0) / 1_000_000_000L;
+        long millis = (System.nanoTime() - t0) / 1_000_000L;
         assertEquals("ABORTED", r.outcome(), r.detail());
         assertEquals("TIMEOUT", r.code());
         assertEquals("child", r.worker());
-        assertTrue(seconds >= 3 && seconds < 60, "killed at the timeout, took " + seconds + " s");
+        assertTrue(millis >= 2_000 && millis < 60_000,
+                "killed at the timeout, not before it, took " + millis + " ms");
         assertEquals(0, entries(root.resolve("ws-timeout").resolve(RunService.RUNS_DIR)));
     }
 
@@ -164,7 +193,8 @@ class RunServiceTest
     @Test
     void theQueueRefusesBeyondItsLimit() throws Exception
     {
-        RunService runs = service("ws-busy", Duration.ofSeconds(6), 1, 0, 0);
+        RunService runs = service("ws-busy", Duration.ofSeconds(3), 1, 0, 0);
+        Set<Long> before = children();
         AtomicReference<RunReport> slow = new AtomicReference<>();
         Thread t = new Thread(() ->
         {
@@ -179,7 +209,7 @@ class RunServiceTest
             }
         });
         t.start();
-        Thread.sleep(1500);
+        awaitWorker(before); // the slow run holds the only slot
         EditorException busy = assertThrows(EditorException.class,
                 () -> runs.run(corpus(), RemoteRepo.CHECK_B, RemoteRepo.CHECK_B_TEXT, null,
                         RemoteRepo.SCENARIO_B_INVALID, RemoteRepo.SCENARIO_B_INVALID_TEXT, null));
@@ -476,8 +506,9 @@ class RunServiceTest
                 0);
         p.getRun().setAnonymousMaxConcurrent(1);
         p.getRun().setAnonymousMaxQueued(0);
-        p.getRun().setAnonymousTimeout(Duration.ofSeconds(6));
+        p.getRun().setAnonymousTimeout(Duration.ofSeconds(3));
         RunService runs = new RunService(p, store, standards, new WorkspaceService(p));
+        Set<Long> before = children();
         AtomicReference<RunReport> slow = new AtomicReference<>();
         Thread t = new Thread(() ->
         {
@@ -492,7 +523,7 @@ class RunServiceTest
             }
         });
         t.start();
-        Thread.sleep(1500);
+        awaitWorker(before); // the slow anonymous run holds the anonymous slot
         EditorException busy = assertThrows(EditorException.class,
                 () -> runs.run(corpus(), RemoteRepo.CHECK_B, RemoteRepo.CHECK_B_TEXT, null,
                         RemoteRepo.SCENARIO_B_INVALID, RemoteRepo.SCENARIO_B_INVALID_TEXT,
@@ -504,7 +535,7 @@ class RunServiceTest
         t.join(60_000);
         assertNotNull(slow.get());
         assertEquals("TIMEOUT", slow.get().code(), "the anonymous timeout applies");
-        assertTrue(slow.get().detail().contains("6 s"), slow.get().detail());
+        assertTrue(slow.get().detail().contains("3 s"), slow.get().detail());
     }
 
 
@@ -524,7 +555,7 @@ class RunServiceTest
 
 
     @Test
-    void theCollectorCapsAndKillsOnce()
+    void theCollectorCapsAndKillsOnce() throws IOException
     {
         java.util.concurrent.atomic.AtomicInteger kills = new java.util.concurrent.atomic.AtomicInteger();
         RunService.Collector c = new RunService.Collector(1024, kills::incrementAndGet);
@@ -537,6 +568,34 @@ class RunServiceTest
         c.accept(chunk, 100);
         assertEquals(1, kills.get(), "killed once, at the overflow");
         assertEquals(0, c.size(), "nothing kept past the cap");
+        // a report of exactly the cap is kept; the buffer grows past its first 8 KiB in steps
+        // and for one chunk bigger than twice the buffer, and keeps every byte in order
+        RunService.Collector exact = new RunService.Collector(1024, kills::incrementAndGet);
+        exact.accept(chunk, chunk.length);
+        exact.accept(chunk, 24);
+        assertFalse(exact.overflowed(), "exactly the cap is not past it");
+        assertEquals(1024, exact.size());
+        byte[] numbered = new byte[20_000];
+        for (int i = 0; i < numbered.length; i++)
+        {
+            numbered[i] = (byte) (i % 251);
+        }
+        RunService.Collector grows = new RunService.Collector(100_000, kills::incrementAndGet);
+        grows.accept(numbered, 8_000);
+        grows.accept(numbered, 8_000);
+        RunService.Collector whole = new RunService.Collector(100_000, kills::incrementAndGet);
+        whole.accept(numbered, numbered.length);
+        assertEquals(1, kills.get(), "neither of them overflowed");
+        assertEquals(16_000, grows.size());
+        assertEquals(20_000, whole.size());
+        try (java.io.InputStream in = grows.stream(); java.io.InputStream all = whole.stream())
+        {
+            byte[] twice = new byte[16_000];
+            System.arraycopy(numbered, 0, twice, 0, 8_000);
+            System.arraycopy(numbered, 0, twice, 8_000, 8_000);
+            assertArrayEquals(twice, in.readAllBytes());
+            assertArrayEquals(numbered, all.readAllBytes());
+        }
     }
 
 
@@ -691,5 +750,10 @@ class RunServiceTest
         b.accept(chunk, chunk.length);
         assertEquals(300, b.text().length());
         assertTrue(b.text().endsWith("0123456789"));
+        assertEquals("0123456789".repeat(30), b.text(), "the last 300 bytes, in order");
+        RunService.Bounded small = new RunService.Bounded(300);
+        small.accept("abc".getBytes(java.nio.charset.StandardCharsets.UTF_8), 3);
+        small.accept("def".getBytes(java.nio.charset.StandardCharsets.UTF_8), 3);
+        assertEquals("abcdef", small.text(), "below the limit everything is kept");
     }
 }

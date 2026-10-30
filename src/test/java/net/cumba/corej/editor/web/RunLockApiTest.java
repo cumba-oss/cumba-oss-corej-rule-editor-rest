@@ -15,7 +15,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import net.cumba.corej.editor.HomeStaysCleanExtension;
 import net.cumba.corej.editor.engine.Json;
@@ -64,7 +67,7 @@ class RunLockApiTest
                 () -> ApiTestSupport.root().resolve("workspaces-runlock").toString());
         aRegistry.add("editor.forge.api-url", () -> "http://127.0.0.1:1/api/v1");
         aRegistry.add("editor.anonymous.enabled", () -> "false");
-        aRegistry.add("editor.run.timeout", () -> "PT8S");
+        aRegistry.add("editor.run.timeout", () -> "PT3S");
         aRegistry.add("editor.run.max-heap", () -> "256m");
         aRegistry.add("editor.limits.workspace-lock-wait", () -> "PT1S");
     }
@@ -90,6 +93,8 @@ class RunLockApiTest
         String token = csrf(mvc, s);
         AtomicReference<MvcResult> slow = new AtomicReference<>();
         AtomicReference<Throwable> failed = new AtomicReference<>();
+        Set<Long> before = new HashSet<>();
+        ProcessHandle.current().children().forEach(h -> before.add(h.pid()));
         Thread run = new Thread(() ->
         {
             try
@@ -104,7 +109,14 @@ class RunLockApiTest
             }
         });
         run.start();
-        Thread.sleep(2500); // past the export: the worker is running now
+        // past the export: the worker is running now (its process is up; the run's timeout
+        // counts from its start)
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        while (ProcessHandle.current().children().allMatch(h -> before.contains(h.pid())))
+        {
+            assertTrue(System.nanoTime() < deadline, "no worker started");
+            Thread.sleep(10);
+        }
 
         long t0 = System.nanoTime();
         MvcResult status = mvc.perform(get("/api/status").session(s)).andReturn();

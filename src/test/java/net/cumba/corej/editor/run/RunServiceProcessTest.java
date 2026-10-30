@@ -1,0 +1,521 @@
+package net.cumba.corej.editor.run;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import net.cumba.corej.editor.config.EditorProperties;
+import net.cumba.corej.editor.engine.EngineStore;
+import net.cumba.corej.editor.engine.Json;
+import net.cumba.corej.editor.engine.PackageStandards;
+import net.cumba.corej.editor.error.EditorException;
+import net.cumba.corej.editor.git.WorkspaceService;
+import net.cumba.corej.editor.testing.RemoteRepo;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The run service around its worker, without the engine: the worker is a small shell script in
+ * place of the java command, so each case is fast and exact — what the parent hands the worker
+ * (security review L4), how it reads the worker's streams and exit code, how it keeps an interrupt,
+ * and the worker pool's slot and queue (REST review #10). The real worker JVM is
+ * {@link RunServiceTest}'s.
+ */
+class RunServiceProcessTest
+{
+
+    @TempDir
+    private Path dir;
+
+    private EngineStore store;
+
+    private PackageStandards standards;
+
+    @BeforeEach
+    void open() throws IOException
+    {
+        store = new EngineStore((Path) null);
+        standards = new PackageStandards();
+    }
+
+
+    @AfterEach
+    void close() throws IOException
+    {
+        store.close();
+        standards.close();
+    }
+
+
+    private RunService service(EditorProperties aProperties) throws IOException
+    {
+        return new RunService(aProperties, store, standards, new WorkspaceService(aProperties));
+    }
+
+
+    private EditorProperties properties(Duration aTimeout, int aAnonymousPerMinute)
+    {
+        return RunServiceTest.properties(dir.resolve("ws"), aTimeout, 1, 1, aAnonymousPerMinute);
+    }
+
+
+    /** A worker that is this shell script; skipped where there is no POSIX shell. */
+    private EditorProperties scripted(String aBody, Duration aTimeout) throws IOException
+    {
+        Assumptions.assumeTrue(Files.isExecutable(Path.of("/bin/sh")), "POSIX shell needed");
+        Path script = dir.resolve("worker.sh");
+        Files.writeString(script, "#!/bin/sh\n" + aBody + "\n", StandardCharsets.UTF_8);
+        assertTrue(script.toFile().setExecutable(true));
+        EditorProperties p = properties(aTimeout, 0);
+        p.getRun().setJavaCommand(script.toString());
+        return p;
+    }
+
+
+    private static RunReport run(RunService aRuns, String aCdt) throws IOException
+    {
+        return aRuns.run(RunServiceTest.corpus(), RemoteRepo.CHECK_B, RemoteRepo.CHECK_B_TEXT, null,
+                RemoteRepo.SCENARIO_B_INVALID, aCdt, null);
+    }
+
+
+    private static void await(BooleanSupplier aCondition, String aWhat) throws InterruptedException
+    {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (!aCondition.getAsBoolean())
+        {
+            assertTrue(System.nanoTime() < deadline, "timed out waiting for " + aWhat);
+            Thread.sleep(10);
+        }
+    }
+
+
+    /** What {@link RunService} logged while {@code aAction} ran. */
+    private static List<String> logged(Action aAction) throws IOException
+    {
+        Logger logger = (Logger) LoggerFactory.getLogger(RunService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try
+        {
+            aAction.run();
+        }
+        finally
+        {
+            logger.detachAppender(appender);
+        }
+        return appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+    }
+
+    /** An action of {@link #logged}. */
+    @FunctionalInterface
+    interface Action
+    {
+
+        void run() throws IOException;
+    }
+
+    @Test
+    void aBadScenarioPathIsRefusedBeforeTheClientIsCounted() throws IOException
+    {
+        // "checked before anything is admitted": a refused request spends none of an anonymous
+        // client's runs per minute (here: one)
+        RunService runs = service(properties(Duration.ofMinutes(2), 1));
+        EditorException e = assertThrows(EditorException.class,
+                () -> runs.run(RunServiceTest.corpus(), RemoteRepo.CHECK_B, RemoteRepo.CHECK_B_TEXT,
+                        null, RemoteRepo.CHECK_B, RemoteRepo.SCENARIO_B_INVALID_TEXT, "client-x"));
+        assertEquals("BAD_PATH", e.code());
+        try (RunService.Ticket t = runs.admit(RunService.clientRunner("client-x"), true))
+        {
+            assertTrue(t.anonymous(), "the client's one run is still there");
+        }
+    }
+
+
+    @Test
+    void prepareRefusesABadScenarioPathOfItsOwn() throws IOException
+    {
+        // the controller prepares without run(): prepare checks the path itself, before any export
+        RunService runs = service(properties(Duration.ofMinutes(2), 0));
+        EditorException e = assertThrows(EditorException.class,
+                () -> runs.prepare(RunServiceTest.corpus(), RemoteRepo.CHECK_B,
+                        RemoteRepo.CHECK_B_TEXT, null, RemoteRepo.CHECK_B,
+                        RemoteRepo.SCENARIO_B_INVALID_TEXT));
+        assertEquals("BAD_PATH", e.code());
+        assertEquals(0, RunServiceTest.entries(dir.resolve("ws").resolve(RunService.RUNS_DIR)));
+    }
+
+
+    @Test
+    void theWorkerProcessGetsOnlyTheMinimalEnvironment() throws IOException
+    {
+        // security review L4, at the process: what the worker sees is the parent's PATH & co.,
+        // nothing else of the parent's
+        Assumptions.assumeTrue(System.getenv("PATH") != null, "a PATH to pass on");
+        Set<String> shellOwn = Set.of("PWD", "OLDPWD", "SHLVL", "_");
+        List<String> dropped = System.getenv().keySet().stream().filter(
+                k -> !RunService.WORKER_ENVIRONMENT.contains(k.toUpperCase(java.util.Locale.ROOT)))
+                .filter(k -> !shellOwn.contains(k)).toList();
+        Assumptions.assumeFalse(dropped.isEmpty(), "the parent has a variable to drop");
+        Path seen = dir.resolve("env.txt");
+        RunService runs = service(scripted("env > '" + seen + "'", Duration.ofSeconds(30)));
+        RunReport r = run(runs, RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        assertEquals("WORKER_FAILED", r.code(), "the script answers no report");
+        Set<String> names = new HashSet<>();
+        for (String line : Files.readAllLines(seen, StandardCharsets.UTF_8))
+        {
+            int eq = line.indexOf('=');
+            if (eq > 0)
+            {
+                names.add(line.substring(0, eq));
+            }
+        }
+        assertTrue(names.contains("PATH"), "PATH is passed on: " + names);
+        for (String k : dropped)
+        {
+            assertFalse(names.contains(k), k + " reached the worker: " + names);
+        }
+    }
+
+
+    @Test
+    void anExitCodeOfThreeIsReportedAsTheHeapCap() throws IOException
+    {
+        RunReport oom = run(service(scripted("exit 3", Duration.ofSeconds(30))),
+                RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        assertEquals("ABORTED", oom.outcome());
+        assertEquals("WORKER_FAILED", oom.code());
+        assertTrue(
+                oom.detail().contains(
+                        "exit code 3 (out of memory: the heap cap 256m was" + " exhausted)"),
+                oom.detail());
+        RunReport failed = run(service(scripted("exit 2", Duration.ofSeconds(30))),
+                RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        assertEquals("WORKER_FAILED", failed.code());
+        assertTrue(failed.detail().contains("exit code 2 —"), failed.detail());
+        assertFalse(failed.detail().contains("out of memory"), failed.detail());
+    }
+
+
+    @Test
+    void aWorkerAnsweringSomethingElseThanAReportFails() throws IOException
+    {
+        RunReport r = run(service(scripted("echo not-a-report", Duration.ofSeconds(30))),
+                RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        assertEquals("ABORTED", r.outcome());
+        assertEquals("WORKER_FAILED", r.code());
+        assertEquals("the run worker answered no report — the server log has its output",
+                r.detail());
+        assertEquals("child", r.worker());
+    }
+
+
+    @Test
+    void theTooLargeDetailNamesTheCapInMebibytes() throws IOException
+    {
+        EditorProperties p = scripted("exec head -c 1100000 /dev/zero", Duration.ofSeconds(30));
+        p.getRun().setMaxReportBytes(1024 * 1024);
+        RunReport r = run(service(p), RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        assertEquals(RunService.TOO_LARGE, r.code());
+        assertTrue(
+                r.detail().startsWith("the run's report exceeded 1 MiB and the worker was killed"),
+                r.detail());
+    }
+
+
+    @Test
+    void theReportIsReadOnceTheWorkersOutputHasDrained() throws IOException
+    {
+        // the worker exits before its output is complete (a process it left behind still writes;
+        // the worker lives long enough for the pump to be reading): the report is read after the
+        // pump has drained the stream, not at the exit
+        Path report = dir.resolve("report.json");
+        Files.writeString(report, Json.write(RunReport.stopped("FAIL", "PARSE",
+                "judged by the stand-in worker", List.of(), 1, "inline")));
+        RunReport r = run(service(scripted("(sleep 1; cat '" + report + "') &\nsleep 0.5\nexit 0",
+                Duration.ofSeconds(30))), RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        assertEquals("PARSE", r.code(), r.detail());
+        assertEquals("judged by the stand-in worker", r.detail());
+        assertEquals("child", r.worker());
+    }
+
+
+    @Test
+    void theWorkersErrorOutputReachesTheServerLog() throws IOException
+    {
+        // "the server log has its output": the stderr pump is drained before the warning is
+        // written, also when the output comes after the exit
+        RunService runs = service(scripted(
+                "(exec 1>&-; sleep 1; echo 'the worker said this' >&2) &\nsleep 0.5\nexit 2",
+                Duration.ofSeconds(30)));
+        AtomicReference<RunReport> r = new AtomicReference<>();
+        List<String> logged = logged(() -> r.set(run(runs, RemoteRepo.SCENARIO_B_INVALID_TEXT)));
+        assertEquals("WORKER_FAILED", r.get().code());
+        assertTrue(logged.contains("run worker exit 2: the worker said this\n"), logged.toString());
+    }
+
+
+    @Test
+    void anInterruptedRunKillsItsDaemonWorkerAndKeepsTheInterrupt() throws Exception
+    {
+        // a worker that never reads the job (bigger than the pipe): the feeder blocks, the pumps
+        // wait — on daemon threads, which never keep the server alive. A process it left behind
+        // keeps the error stream open a moment past the kill, so a pump is still alive when the
+        // interrupted caller joins it.
+        RunService runs = service(
+                scripted("(exec 1>&-; sleep 2) &\nexec sleep 30", Duration.ofSeconds(60)));
+        String big = RemoteRepo.SCENARIO_B_INVALID_TEXT + "# " + "x".repeat(512 * 1024) + "\n";
+        Set<Long> before = new HashSet<>();
+        ProcessHandle.current().descendants().forEach(h -> before.add(h.pid()));
+        AtomicReference<RunReport> report = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicBoolean interrupted = new AtomicBoolean();
+        Thread caller = new Thread(() ->
+        {
+            try
+            {
+                report.set(run(runs, big));
+            }
+            catch (IOException | RuntimeException e)
+            {
+                failure.set(e);
+            }
+            interrupted.set(Thread.currentThread().isInterrupted());
+        }, "run-caller");
+        caller.start();
+        AtomicReference<@Nullable ProcessHandle> worker = new AtomicReference<>();
+        await(() ->
+        {
+            Optional<ProcessHandle> h = ProcessHandle
+                    .current().descendants().filter(d -> !before.contains(d.pid()) && d.info()
+                            .commandLine().map(c -> c.contains("sleep 30")).orElse(false))
+                    .findFirst();
+            h.ifPresent(worker::set);
+            return h.isPresent();
+        }, "the worker process");
+        await(() -> threads("run-worker-stdin").size() >= 1
+                && threads("run-worker-pump").size() >= 2, "the feeder and the two pumps");
+        for (Thread t : threads("run-worker-stdin"))
+        {
+            assertTrue(t.isDaemon(), "the feeder is a daemon");
+        }
+        for (Thread t : threads("run-worker-pump"))
+        {
+            assertTrue(t.isDaemon(), "a pump is a daemon");
+        }
+        caller.interrupt();
+        caller.join(30_000);
+        assertFalse(caller.isAlive(), "the interrupted run returned");
+        assertNull(failure.get());
+        assertNotNull(report.get());
+        assertEquals("ABORTED", report.get().outcome());
+        assertTrue(interrupted.get(), "the caller's interrupt is kept");
+        ProcessHandle w = worker.get();
+        assertNotNull(w);
+        w.onExit().get(10, TimeUnit.SECONDS);
+        assertFalse(w.isAlive(), "the worker was killed");
+    }
+
+
+    private static List<Thread> threads(String aName)
+    {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(t -> aName.equals(t.getName()) && t.isAlive()).toList();
+    }
+
+
+    private static RunReport done(String aDetail)
+    {
+        return RunReport.stopped("PASS", "OK", aDetail, List.of(), 0, "inline");
+    }
+
+    /** Holds the pool's slot on a thread of its own until {@link #release}. */
+    private static final class Holder implements AutoCloseable
+    {
+
+        final CountDownLatch held = new CountDownLatch(1);
+
+        final CountDownLatch release = new CountDownLatch(1);
+
+        final Thread thread;
+
+        Holder(RunService.Pool aPool) throws InterruptedException
+        {
+            thread = new Thread(() ->
+            {
+                try
+                {
+                    aPool.withSlot(() ->
+                    {
+                        held.countDown();
+                        try
+                        {
+                            release.await(30, TimeUnit.SECONDS);
+                        }
+                        catch (InterruptedException e)
+                        {
+                            Thread.currentThread().interrupt();
+                        }
+                        return done("held");
+                    });
+                }
+                catch (IOException | RuntimeException e)
+                {
+                    // the holder's own refusal shows as a slot never held
+                }
+            }, "slot-holder");
+            thread.start();
+            await(() -> held.getCount() == 0 || !thread.isAlive(), "the first run's slot");
+            assertEquals(0, held.getCount(), "the first run takes the free slot");
+        }
+
+
+        void release() throws InterruptedException
+        {
+            release.countDown();
+            thread.join(10_000);
+        }
+
+
+        @Override
+        public void close() throws InterruptedException
+        {
+            release();
+        }
+    }
+
+    @Test
+    void aHeldSlotRefusesTheNextRunWithoutAQueueAndIsFreedAfter() throws Exception
+    {
+        RunService.Pool pool = new RunService.Pool("test", 1, 0, Duration.ofMillis(10),
+                Duration.ofSeconds(1));
+        try (Holder holder = new Holder(pool))
+        {
+            EditorException busy = assertThrows(EditorException.class,
+                    () -> pool.withSlot(() -> done("second")));
+            assertEquals("RUN_BUSY", busy.code());
+            holder.release();
+            assertEquals("again", pool.withSlot(() -> done("again")).detail(),
+                    "the slot is free once the first run ended");
+        }
+    }
+
+
+    @Test
+    void aQueuedRunIsServedOnceTheSlotFrees() throws Exception
+    {
+        RunService.Pool pool = new RunService.Pool("test", 1, 1, Duration.ofSeconds(30),
+                Duration.ofSeconds(1));
+        AtomicReference<RunReport> served = new AtomicReference<>();
+        try (Holder holder = new Holder(pool))
+        {
+            Thread queued = new Thread(() ->
+            {
+                try
+                {
+                    served.set(pool.withSlot(() -> done("queued")));
+                }
+                catch (IOException | RuntimeException e)
+                {
+                    // asserted through served
+                }
+            });
+            queued.start();
+            await(() -> pool.queued() == 1, "the second run in the queue");
+            holder.release();
+            queued.join(10_000);
+        }
+        assertNotNull(served.get(), "the queued run got the freed slot");
+        assertEquals("queued", served.get().detail());
+        assertEquals(0, pool.queued(), "it left the queue");
+    }
+
+
+    @Test
+    void aQueuedRunIsRefusedWhenTheWaitRunsOut() throws Exception
+    {
+        RunService.Pool pool = new RunService.Pool("test", 1, 1, Duration.ofMillis(50),
+                Duration.ofSeconds(1));
+        AtomicBoolean ran = new AtomicBoolean();
+        try (Holder holder = new Holder(pool))
+        {
+            EditorException busy = assertThrows(EditorException.class, () -> pool.withSlot(() ->
+            {
+                ran.set(true);
+                return done("never");
+            }));
+            assertEquals("RUN_BUSY", busy.code());
+            assertFalse(ran.get(), "no work ran without the slot");
+            assertEquals(0, pool.queued(), "it left the queue");
+        }
+    }
+
+
+    @Test
+    void anInterruptedQueuedRunIsRefusedAndKeepsTheInterrupt() throws Exception
+    {
+        RunService.Pool pool = new RunService.Pool("test", 1, 1, Duration.ofSeconds(30),
+                Duration.ofSeconds(1));
+        AtomicBoolean ran = new AtomicBoolean();
+        AtomicReference<String> code = new AtomicReference<>();
+        AtomicBoolean interrupted = new AtomicBoolean();
+        try (Holder holder = new Holder(pool))
+        {
+            Thread queued = new Thread(() ->
+            {
+                try
+                {
+                    pool.withSlot(() ->
+                    {
+                        ran.set(true);
+                        return done("never");
+                    });
+                }
+                catch (EditorException e)
+                {
+                    code.set(e.code());
+                }
+                catch (IOException e)
+                {
+                    code.set("IO");
+                }
+                interrupted.set(Thread.currentThread().isInterrupted());
+            });
+            queued.start();
+            await(() -> pool.queued() == 1, "the second run in the queue");
+            queued.interrupt();
+            queued.join(10_000);
+            assertFalse(queued.isAlive());
+        }
+        assertEquals("RUN_BUSY", code.get());
+        assertFalse(ran.get(), "no work ran without the slot");
+        assertTrue(interrupted.get(), "the interrupt is kept");
+    }
+
+}
