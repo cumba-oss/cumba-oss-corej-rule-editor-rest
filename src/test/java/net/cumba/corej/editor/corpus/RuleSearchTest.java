@@ -55,6 +55,17 @@ class RuleSearchTest
 
 
     @Test
+    void aQuoteEndsTheWordBeforeIt()
+    {
+        // the word before an opening quote is a term of its own, in query order
+        assertEquals(List.of(new RuleSearch.Term("adsl", false), new RuleSearch.Term("x y", true)),
+                RuleSearch.parse("ADSL\"x y\""));
+        assertEquals(List.of(new RuleSearch.Term("adsl", false), new RuleSearch.Term("open", true)),
+                RuleSearch.parse("ADSL'open"), "an unterminated quote keeps the word before it");
+    }
+
+
+    @Test
     void wordsAreAndedAcrossCheckAndDocsCaseInsensitively() throws IOException
     {
         RuleSearch.Result r = RuleSearch.search(source, "ADSL", 10);

@@ -3,19 +3,24 @@ package net.cumba.corej.editor.corpus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import net.cumba.corej.authoring.CorpusIndex;
 import net.cumba.corej.editor.config.EditorProperties;
+import net.cumba.corej.editor.engine.CorpusText;
 import net.cumba.corej.editor.engine.EngineStore;
 import net.cumba.corej.editor.engine.PackageStandards;
 import net.cumba.corej.editor.engine.StoreSeedSource;
@@ -412,5 +417,190 @@ class CorpusAnalysisIndexTest
         CorpusAnalysisIndex.Index idx = new CorpusAnalysisIndex(store, standards).of(request);
         String text = idx.rules().get(RemoteRepo.RULE_B).checkText();
         assertTrue(text.contains("SEEN") && !text.contains("LATER"), text);
+    }
+
+
+    /** The summaries a change costs over a clean index of the same HEAD. */
+    private static int summariesFor(MapSource aSource, String aHead,
+            Map<String, ChangedFile.Kind> aChanges)
+        throws IOException
+    {
+        CorpusAnalysisIndex fresh = new CorpusAnalysisIndex(store, standards);
+        fresh.of(view(aSource, aHead, Map.of()));
+        int before = fresh.summarisedCount();
+        fresh.of(view(aSource, aHead, aChanges));
+        return fresh.summarisedCount() - before;
+    }
+
+
+    @Test
+    void aDiscardedChangeAtTheSameHeadIsSummarisedAgain() throws IOException
+    {
+        // the base index holds an uncommitted edit; with the edit discarded no change is left,
+        // and the rule it touched is read again from the HEAD
+        CorpusAnalysisIndex incremental = new CorpusAnalysisIndex(store, standards);
+        MapSource source = corpus();
+        source.put(RemoteRepo.CHECK_B,
+                RemoteRepo.CHECK_B_TEXT.replace("AETERM == \"\"", "AETERM == \"X\""));
+        CorpusAnalysisIndex.Index dirty = incremental.of(
+                view(source, "h-discard", Map.of(RemoteRepo.CHECK_B, ChangedFile.Kind.MODIFIED)));
+        assertTrue(dirty.rules().get(RemoteRepo.RULE_B).checkText().contains("\"X\""));
+        int afterDirty = incremental.summarisedCount();
+        source.put(RemoteRepo.CHECK_B, RemoteRepo.CHECK_B_TEXT);
+        CorpusAnalysisIndex.Index clean = incremental.of(view(source, "h-discard", Map.of()));
+        assertEquals(afterDirty + 1, incremental.summarisedCount(), "only CG0270 again");
+        assertEquals(RemoteRepo.CHECK_B_TEXT, clean.rules().get(RemoteRepo.RULE_B).checkText());
+        assertEquals(new CorpusAnalysisIndex(store, standards)
+                .of(view(source, "h-discard", Map.of())).rules(), clean.rules());
+    }
+
+
+    @Test
+    void aChangeOfNoRulesFileRebuildsFully() throws IOException
+    {
+        MapSource source = corpus();
+        int rules = index.of(view(source, "h-attr", Map.of())).rules().size();
+        // a scenario is its rule's: one summary, and the rule now has scenarios
+        String scenario = CorpusLayout.scenarioDir("CDISC", "CDISC-CG0001") + "/s.cdt";
+        source.put(scenario, RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        assertEquals(1,
+                summariesFor(source, "h-attr-1", Map.of(scenario, ChangedFile.Kind.UNTRACKED)));
+        assertTrue(index.of(view(source, "h-attr-1", Map.of(scenario, ChangedFile.Kind.UNTRACKED)))
+                .rules().get("CDISC-CG0001").hasScenarios());
+        // a file of the checks tree that is no check file, a scenario file beside the rule
+        // directories: no rule's, every rule again
+        String notes = CorpusLayout.CHECKS + "/CDISC/notes.txt";
+        source.put(notes, "notes");
+        assertEquals(rules,
+                summariesFor(source, "h-attr-2", Map.of(notes, ChangedFile.Kind.UNTRACKED)));
+        String loose = CorpusLayout.SCENARIOS + "/cdisc/README.md";
+        source.put(loose, "suites");
+        assertEquals(rules,
+                summariesFor(source, "h-attr-3", Map.of(loose, ChangedFile.Kind.UNTRACKED)));
+    }
+
+
+    @Test
+    void upToTheCapOfChangedRulesTheRebuildIsIncremental() throws IOException
+    {
+        CorpusAnalysisIndex capped = new CorpusAnalysisIndex(store, standards);
+        MapSource source = corpus();
+        capped.of(view(source, "h-cap", Map.of()));
+        Map<String, ChangedFile.Kind> added = new TreeMap<>();
+        for (int i = 0; i < CorpusAnalysisIndex.MAX_INCREMENTAL_RULES; i++)
+        {
+            String id = String.format(Locale.ROOT, "CDISC-ZZ%04d", i);
+            String path = CorpusLayout.checkPath("CDISC", id);
+            source.put(path, CHECK_C_TEXT.replace("CDISC-CG0001", id));
+            added.put(path, ChangedFile.Kind.UNTRACKED);
+        }
+        int before = capped.summarisedCount();
+        CorpusAnalysisIndex.Index withAdded = capped.of(view(source, "h-cap", added));
+        assertEquals(CorpusAnalysisIndex.MAX_INCREMENTAL_RULES, capped.summarisedCount() - before,
+                "exactly the cap: still incremental");
+        assertEquals(4 + CorpusAnalysisIndex.MAX_INCREMENTAL_RULES, withAdded.rules().size());
+    }
+
+
+    @Test
+    void aScalarIncludeIsOneScopeEntry() throws IOException
+    {
+        String scope = "Scope:\n  Classes:\n    Include:\n    - \"EVENTS\"\n";
+        assertTrue(CHECK_C_TEXT.contains(scope));
+        MapSource source = corpus()
+                .put(CorpusLayout.checkPath("CDISC", "CDISC-CG0002"),
+                        CHECK_C_TEXT.replace("CDISC-CG0001", "CDISC-CG0002").replace(scope,
+                                "Scope:\n  Domains:\n    Include: \" ae \"\n"))
+                .put(CorpusLayout.checkPath("CDISC", "CDISC-CG0003"),
+                        CHECK_C_TEXT.replace("CDISC-CG0001", "CDISC-CG0003").replace(scope,
+                                "Scope:\n  Datasets:\n    Include: \"All\"\n"))
+                .put(CorpusLayout.checkPath("CDISC", "CDISC-CG0004"),
+                        CHECK_C_TEXT.replace("CDISC-CG0001", "CDISC-CG0004").replace(scope,
+                                "Scope:\n  Classes:\n    Include: \" \"\n"));
+        Map<String, CorpusAnalysisIndex.RuleSummary> rules = index
+                .of(view(source, "h-scalar", Map.of())).rules();
+        CorpusAnalysisIndex.RuleSummary domain = rules.get("CDISC-CG0002");
+        assertEquals(Set.of("AE"), domain.domains());
+        assertFalse(domain.allDomains());
+        CorpusAnalysisIndex.RuleSummary all = rules.get("CDISC-CG0003");
+        assertTrue(all.allDomains());
+        assertEquals(Set.of(), all.domains());
+        assertEquals(Set.of(), rules.get("CDISC-CG0004").classes(), "a blank entry is none");
+    }
+
+
+    @Test
+    void theRegistersJoinTheCorpusIndex() throws IOException
+    {
+        MapSource source = corpus()
+                .put(CorpusText.EQUIVALENCE_REGISTER,
+                        "classes:\n- id: EQ-0001\n  kind: same\n  members:\n  - CDISC-CG0001\n"
+                                + "  - CDISC-CG0270\n")
+                .put(CorpusText.PARENTAGE_REGISTER,
+                        "# child\tparent\tkind\treason\nCDISC-CG0001\tCDISC-CG0270\tminted\tsplit\n");
+        CorpusIndex withRegisters = index.of(view(source, "h-registers", Map.of())).corpusIndex();
+        assertEquals(List.of("EQ-0001"), withRegisters.classesOf("CDISC-CG0001").stream()
+                .map(CorpusIndex.RegisterClass::id).toList());
+        assertEquals(List
+                .of(new CorpusIndex.Parentage("CDISC-CG0001", "CDISC-CG0270", "minted", "split")),
+                List.copyOf(withRegisters.parentageOf("CDISC-CG0270")));
+        CorpusIndex without = index.of(view(corpus(), "h-no-registers", Map.of())).corpusIndex();
+        assertTrue(without.classesOf("CDISC-CG0001").isEmpty());
+        assertTrue(without.parentageOf("CDISC-CG0270").isEmpty());
+    }
+
+
+    @Test
+    void aCheckThatDoesNotParseIsSummarisedUnloaded() throws IOException
+    {
+        MapSource source = corpus().put(CorpusLayout.checkPath("CDISC", "CDISC-CG0009"),
+                "Core: [unclosed\n");
+        CorpusAnalysisIndex.Index idx = index.of(view(source, "h-broken", Map.of()));
+        CorpusAnalysisIndex.RuleSummary broken = idx.rules().get("CDISC-CG0009");
+        assertFalse(broken.loaded());
+        assertNull(broken.check());
+        assertEquals("", broken.status());
+        assertEquals(List.of(), broken.standards());
+        assertTrue(idx.rules().get(RemoteRepo.RULE_B).loaded(), "the others still load");
+    }
+
+
+    @Test
+    void aDocsHitCarriesItsDocsSnippet() throws IOException
+    {
+        Access.View v = view(corpus(), "h1", Map.of());
+        RuleSearch.Result result = index.search(v, "cited_guidance",
+                new CorpusAnalysisIndex.Filter(null, null, null, null, null, null, false), 100);
+        assertEquals(List.of(RemoteRepo.RULE_A), ids(result));
+        assertEquals(
+                List.of(new RuleSearch.Snippet("docs", 4,
+                        "- Cited_Guidance: \"ADSL and its related metadata are required.\"")),
+                result.hits().get(0).snippets());
+        assertEquals(1, result.total());
+        assertFalse(result.truncated(), "every hit fits the limit");
+    }
+
+
+    @Test
+    void aStandardNoRuleNamesFindsNothing() throws IOException
+    {
+        Access.View v = view(corpus(), "h1", Map.of());
+        assertEquals(List.of(), ids(index.search(v, "",
+                new CorpusAnalysisIndex.Filter(null, null, null, null, "SENDIG", null, false),
+                100)));
+    }
+
+
+    @Test
+    void aTwoLetterVariableHasNoWildcardForm()
+    {
+        // AETERM finds a --TERM rule scoped to AE; a two-letter name has no suffix to stand for
+        CorpusAnalysisIndex.Index idx = new CorpusAnalysisIndex.Index(Map.of(),
+                CorpusIndex.of(Map.of()), Map.of());
+        CorpusAnalysisIndex.RuleSummary rule = new CorpusAnalysisIndex.RuleSummary("R", "CDISC",
+                "p", null, "Draft", "", List.of(), Set.of("AE"), Set.of(), false,
+                Set.of("--", "--TERM"), Set.of(), false, false, true, "", "", null);
+        assertTrue(CorpusAnalysisIndex.mentionsVariable(idx, rule, "AETERM"));
+        assertFalse(CorpusAnalysisIndex.mentionsVariable(idx, rule, "AE"));
     }
 }
