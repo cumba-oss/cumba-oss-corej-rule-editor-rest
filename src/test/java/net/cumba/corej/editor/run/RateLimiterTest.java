@@ -35,6 +35,24 @@ class RateLimiterTest
 
 
     @Test
+    void theSweepKeepsAKeyWhoseWindowStillHoldsEvents()
+    {
+        // the sweep drops only the keys whose window emptied: a key with a live event keeps its
+        // budget spent across the sweep
+        AtomicLong clock = new AtomicLong();
+        RateLimiter limiter = new RateLimiter(1, Duration.ofSeconds(60), clock::get);
+        clock.set(Duration.ofSeconds(30).toNanos());
+        assertTrue(limiter.tryAcquire("a"));
+        clock.set(Duration.ofSeconds(61).toNanos());
+        assertTrue(limiter.tryAcquire("b"), "the first call past the window sweeps");
+        assertEquals(1, limiter.sweeps());
+        assertEquals(2, limiter.keys(), "a's event of second 30 is still inside its window");
+        clock.set(Duration.ofSeconds(62).toNanos());
+        assertFalse(limiter.tryAcquire("a"), "a's budget is still spent after the sweep");
+    }
+
+
+    @Test
     void aZeroLimitDisablesTheLimiter()
     {
         RateLimiter limiter = new RateLimiter(0, Duration.ofSeconds(1));

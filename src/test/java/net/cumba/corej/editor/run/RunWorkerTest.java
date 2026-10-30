@@ -22,6 +22,8 @@ class RunWorkerTest
         assertEquals(0, RunWorker.verdict(alive, 1_000, 5_000), "alive, in time");
         assertEquals(0, RunWorker.verdict(alive, 1_000_000, 0), "no limit");
         assertEquals(0, RunWorker.verdict(null, 1_000, 5_000), "parent unknown: never orphaned");
+        assertEquals(0, RunWorker.verdict(alive, 5_000, 5_000),
+                "exactly at its limit a worker has not outlived it");
         assertEquals(RunWorker.EXIT_OVERDUE, RunWorker.verdict(alive, 5_001, 5_000));
         Process finished = new ProcessBuilder(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-version")

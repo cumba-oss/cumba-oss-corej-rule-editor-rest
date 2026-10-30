@@ -2,6 +2,7 @@ package net.cumba.corej.editor.run;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,14 +12,23 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import net.cumba.corej.authoring.RuleDiagnostic;
+import net.cumba.corej.core.exec.RuleExecutionResult;
+import net.cumba.corej.core.exec.Violation;
 import net.cumba.corej.editor.corpus.CorpusLayout;
+import net.cumba.corej.editor.engine.Analysis;
 import net.cumba.corej.editor.engine.CdtService;
+import net.cumba.corej.editor.engine.CorpusText;
 import net.cumba.corej.editor.engine.Json;
 import net.cumba.corej.editor.testing.RemoteRepo;
 import net.cumba.corej.editor.testing.TestStore;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestScenario;
 import net.cumba.corej.ruletest.cdt.ruletest.SidecarResolver;
+import net.cumba.datatable.report.Severity;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -416,5 +426,216 @@ class RunExecutorTest
         assertEquals(r, back);
         RunJob job = job(aRoot, "x", "y", null);
         assertEquals(job, Json.read(Json.write(job), RunJob.class));
+    }
+
+
+    /** The JUL records {@code aAction} logs through {@link RunExecutor}'s {@code System.Logger}. */
+    static List<LogRecord> logged(ThrowingAction aAction) throws IOException
+    {
+        java.util.logging.Logger jul = java.util.logging.Logger
+                .getLogger(RunExecutor.class.getName());
+        List<LogRecord> records = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler()
+        {
+
+            @Override
+            public void publish(LogRecord aRecord)
+            {
+                records.add(aRecord);
+            }
+
+
+            @Override
+            public void flush()
+            {
+                // nothing buffered
+            }
+
+
+            @Override
+            public void close()
+            {
+                // nothing held
+            }
+        };
+        jul.addHandler(handler);
+        try
+        {
+            aAction.run();
+        }
+        finally
+        {
+            jul.removeHandler(handler);
+        }
+        return records;
+    }
+
+    /** An action of {@link #logged}. */
+    @FunctionalInterface
+    interface ThrowingAction
+    {
+
+        void run() throws IOException;
+    }
+
+    @Test
+    void anUnreadablePackagingAnswersNoCompanionAndSaysSo(@TempDir Path aRoot) throws IOException
+    {
+        // the server parsed the file before exporting it, so only a local failure lands here: the
+        // run goes on without companions, loudly
+        Path file = aRoot.resolve(CorpusText.PACKAGE_STANDARDS);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "{}");
+        RunJob job = new RunJob(RemoteRepo.CHECK_B_TEXT, null, STANDARDS, "", "s.cdt",
+                aRoot.toString(), null, null, "test-engine", "CDISC", Map.of(), aRoot.toString());
+        List<List<String>> answered = new java.util.ArrayList<>();
+        List<LogRecord> records = logged(
+                () -> answered.add(RunExecutor.companionsOf(job).companionKeys("adamig", "1-3")));
+        assertEquals(List.of(List.of()), answered, "no companion, never a failed run");
+        assertEquals(1, records.size(), records.toString());
+        assertEquals(java.util.logging.Level.WARNING, records.get(0).getLevel());
+        assertEquals("the exported package-standards.json cannot be read: no companions",
+                records.get(0).getMessage());
+    }
+
+
+    @Test
+    void aStoreOfAnotherFormatIsFatalAndAnUnreadableOneIsLogged(@TempDir Path aDir)
+        throws IOException
+    {
+        // a store of an older format: refused as fatal, the reason names the file, never the
+        // server's directory (security review L8)
+        Path older = aDir.resolve("older.zip");
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(
+                Files.newOutputStream(older)))
+        {
+            zip.putNextEntry(new java.util.zip.ZipEntry("manifest.json"));
+            zip.write("{\"formatVersion\": 4}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        net.cumba.corej.ruletest.cdt.ruletest.RunEnvironment.StoreAvailability format = RunExecutor
+                .store(older.toString());
+        assertNull(format.factory());
+        assertTrue(format.fatal(), "a store of another format aborts the run");
+        assertTrue(format.unavailableReason().contains("older.zip"), format.unavailableReason());
+        assertFalse(format.unavailableReason().contains(aDir.toString()),
+                format.unavailableReason());
+        // an unreadable store: not fatal, a generic reason, the path only in the server log
+        Path garbage = aDir.resolve("garbage.zip");
+        Files.writeString(garbage, "nope");
+        List<LogRecord> records = logged(() ->
+        {
+            net.cumba.corej.ruletest.cdt.ruletest.RunEnvironment.StoreAvailability unreadable = RunExecutor
+                    .store(garbage.toString());
+            assertFalse(unreadable.fatal());
+            assertEquals("the configured metadata store is unreadable",
+                    unreadable.unavailableReason());
+        });
+        assertEquals(1, records.size(), records.toString());
+        assertEquals(java.util.logging.Level.WARNING, records.get(0).getLevel());
+        assertEquals("metadata store " + garbage + " unreadable", records.get(0).getMessage());
+    }
+
+
+    @Test
+    void aFindingCarriesTheViolationsKeysGroupKeyNamedColumnsAndUnit()
+    {
+        Violation grouped = new Violation(4, Map.of("AETERM", "X"), "01-001", "3",
+                Map.of("USUBJID", "01-001", "AESEQ", "3"), Severity.WARNING,
+                new Violation.Unit.Group(List.of("01-001")), Map.of("USUBJID", "01-001"),
+                List.of("AETERM", "AEDECOD"));
+        RuleExecutionResult result = RuleExecutionResult.builder().ruleId("CDISC-CG0270")
+                .message("the message").violations(List.of(grouped)).build();
+        RunReport.Finding f = RunExecutor.toFinding("AE", result, grouped);
+        assertEquals(Map.of("USUBJID", "01-001", "AESEQ", "3"), f.keys());
+        assertEquals(Map.of("USUBJID", "01-001"), f.groupKey());
+        assertEquals(List.of("AETERM", "AEDECOD"), f.namedColumns());
+        assertEquals("group", f.unit());
+        assertEquals("WARNING", f.level());
+        assertEquals(5, f.row(), "the 1-based row number");
+        assertEquals("the message", f.message());
+        // a finding without a record key or a group key: empty, never null
+        Violation bare = new Violation(0, Map.of(), null, null, null, null, null, null, List.of());
+        RunReport.Finding b = RunExecutor.toFinding(null, result, bare);
+        assertEquals(Map.of(), b.keys());
+        assertEquals(Map.of(), b.groupKey());
+        assertEquals(List.of(), b.namedColumns());
+        assertNull(b.level());
+        assertEquals("", b.unit(), "no unit stamp");
+    }
+
+
+    @Test
+    void theUnitLabelIsStableAndNeverTheRecordsToString()
+    {
+        assertEquals("", RunExecutor.unitLabel(null));
+        assertEquals("dataset", RunExecutor.unitLabel(new Violation.Unit.Dataset(true)));
+        assertEquals("record", RunExecutor.unitLabel(new Violation.Unit.Row(3, null)));
+        assertEquals("column", RunExecutor.unitLabel(new Violation.Unit.Column("AETERM", 3, null)));
+        assertEquals("group", RunExecutor.unitLabel(new Violation.Unit.Group(List.of("A"))));
+    }
+
+
+    @Test
+    void aDiagnosticCarriesItsPathAndRangeOrNeither()
+    {
+        RuleDiagnostic located = new RuleDiagnostic("E1", RuleDiagnostic.Severity.ERROR, "bad",
+                RuleDiagnostic.YamlPath.of("Check/expression"),
+                new RuleDiagnostic.TextRange(2, 3, 4, 5), RuleDiagnostic.Document.DOCS);
+        Analysis.Diagnostic d = RunExecutor.toDiagnostic(located);
+        assertEquals(new Analysis.Diagnostic("E1", "ERROR", "bad", located.path().toString(),
+                new Analysis.Range(2, 3, 4, 5), "DOCS"), d);
+        Analysis.Diagnostic bare = RunExecutor.toDiagnostic(
+                new RuleDiagnostic("W1", RuleDiagnostic.Severity.WARNING, "w", null, null));
+        assertEquals(new Analysis.Diagnostic("W1", "WARNING", "w", null, null, "CHECK"), bare);
+    }
+
+
+    @Test
+    void theFamilyIsTheCheckPathsDirectoryOrNothing()
+    {
+        assertEquals("CDISC", PackageCoverage.familyOf(RemoteRepo.CHECK_B));
+        assertNull(PackageCoverage.familyOf("rules-src/docs/CDISC/CDISC-CG0270.yaml"),
+                "not a check path");
+        assertNull(PackageCoverage.familyOf(CorpusLayout.CHECKS + "/CDISC/sub/X.yaml"),
+                "not <FAMILY>/<ID>.yaml");
+    }
+
+
+    @Test
+    void theBufferRulesOwnCoverageCountsInItsPackage(@TempDir Path aRoot) throws IOException
+    {
+        // the buffer is a member of the package the scenario runs from, so the absence it reports
+        // itself covers the scenario's #reported-absent name — no other rule of the branch needed
+        String presence = RunServiceTest.presenceRule("CDISC-CG9901", "TS", "ALL");
+        RunReport covered = RunExecutor.execute(job(aRoot, presence,
+                reportedAbsent("TS").replace("CDISC-CG0270", "CDISC-CG9901"), null));
+        assertNotEquals(RunExecutor.REPORTED_ABSENT, covered.code(), covered.detail());
+        RunReport uncovered = RunExecutor.execute(job(aRoot, presence,
+                reportedAbsent("TA").replace("CDISC-CG0270", "CDISC-CG9901"), null));
+        assertEquals(RunExecutor.REPORTED_ABSENT, uncovered.code(), uncovered.detail());
+    }
+
+
+    @Test
+    void aDatasetLevelFindingProposesACountAndTheConfirmedTextPasses(@TempDir Path aRoot)
+        throws IOException
+    {
+        // a presence rule is judged per dataset, not per record: "take actual as expected"
+        // proposes the count and no record location, and the confirmed text then passes
+        String presence = RunServiceTest.presenceRule("CDISC-CG9901", "TS", "ALL");
+        String cdt = RemoteRepo.INITIAL_FILES.get(RemoteRepo.SCENARIO_B_VALID)
+                .replace("CDISC-CG0270", "CDISC-CG9901");
+        RunReport r = RunExecutor.execute(job(aRoot, presence, cdt, null));
+        assertEquals("FAIL", r.outcome(), r.detail());
+        RunReport.Expectations e = r.expectations();
+        assertNotNull(e, r.toString());
+        assertEquals("violation", e.expect());
+        assertEquals(1, e.count());
+        assertEquals(0, e.ats(), "no record to locate");
+        assertEquals(List.of("#expectViolationCount 1"), e.lines());
+        String written = CdtService.withExpectations(cdt, e.lines(), e.expect());
+        RunReport confirmed = RunExecutor.execute(job(aRoot, presence, written, null));
+        assertEquals("PASS", confirmed.outcome(), confirmed.detail());
     }
 }
