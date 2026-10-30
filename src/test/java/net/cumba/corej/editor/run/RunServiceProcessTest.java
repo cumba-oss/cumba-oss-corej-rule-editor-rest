@@ -270,14 +270,20 @@ class RunServiceProcessTest
     void theWorkersErrorOutputReachesTheServerLog() throws IOException
     {
         // "the server log has its output": the stderr pump is drained before the warning is
-        // written, also when the output comes after the exit
-        RunService runs = service(scripted(
-                "(exec 1>&-; sleep 1; echo 'the worker said this' >&2) &\nsleep 0.5\nexit 2",
-                Duration.ofSeconds(30)));
+        // written, also when the output comes after the exit; the configured tail is kept whole
+        EditorProperties p = scripted(
+                "(exec 1>&-; sleep 1; head -c 1000 /dev/zero | tr '\\0' x >&2;"
+                        + " echo ' the worker said this' >&2) &\nsleep 0.5\nexit 2",
+                Duration.ofSeconds(30));
+        p.getRun().setWorkerLogBytes(2048);
+        RunService runs = service(p);
         AtomicReference<RunReport> r = new AtomicReference<>();
         List<String> logged = logged(() -> r.set(run(runs, RemoteRepo.SCENARIO_B_INVALID_TEXT)));
         assertEquals("WORKER_FAILED", r.get().code());
-        assertTrue(logged.contains("run worker exit 2: the worker said this\n"), logged.toString());
+        assertTrue(
+                logged.contains(
+                        "run worker exit 2: " + "x".repeat(1000) + " the worker said this\n"),
+                logged.toString());
     }
 
 
@@ -319,7 +325,7 @@ class RunServiceProcessTest
             h.ifPresent(worker::set);
             return h.isPresent();
         }, "the worker process");
-        await(() -> threads("run-worker-stdin").size() >= 1
+        await(() -> !threads("run-worker-stdin").isEmpty()
                 && threads("run-worker-pump").size() >= 2, "the feeder and the two pumps");
         for (Thread t : threads("run-worker-stdin"))
         {
@@ -365,6 +371,8 @@ class RunServiceProcessTest
 
         final Thread thread;
 
+        final AtomicReference<Exception> refused = new AtomicReference<>();
+
         Holder(RunService.Pool aPool) throws InterruptedException
         {
             thread = new Thread(() ->
@@ -387,12 +395,12 @@ class RunServiceProcessTest
                 }
                 catch (IOException | RuntimeException e)
                 {
-                    // the holder's own refusal shows as a slot never held
+                    refused.set(e);
                 }
             }, "slot-holder");
             thread.start();
             await(() -> held.getCount() == 0 || !thread.isAlive(), "the first run's slot");
-            assertEquals(0, held.getCount(), "the first run takes the free slot");
+            assertEquals(0, held.getCount(), "the first run takes the free slot: " + refused.get());
         }
 
 
@@ -433,6 +441,7 @@ class RunServiceProcessTest
         RunService.Pool pool = new RunService.Pool("test", 1, 1, Duration.ofSeconds(30),
                 Duration.ofSeconds(1));
         AtomicReference<RunReport> served = new AtomicReference<>();
+        AtomicReference<Exception> failed = new AtomicReference<>();
         try (Holder holder = new Holder(pool))
         {
             Thread queued = new Thread(() ->
@@ -443,7 +452,7 @@ class RunServiceProcessTest
                 }
                 catch (IOException | RuntimeException e)
                 {
-                    // asserted through served
+                    failed.set(e);
                 }
             });
             queued.start();
@@ -451,6 +460,7 @@ class RunServiceProcessTest
             holder.release();
             queued.join(10_000);
         }
+        assertNull(failed.get());
         assertNotNull(served.get(), "the queued run got the freed slot");
         assertEquals("queued", served.get().detail());
         assertEquals(0, pool.queued(), "it left the queue");
@@ -473,6 +483,7 @@ class RunServiceProcessTest
             assertEquals("RUN_BUSY", busy.code());
             assertFalse(ran.get(), "no work ran without the slot");
             assertEquals(0, pool.queued(), "it left the queue");
+            assertTrue(holder.thread.isAlive(), "the first run still held the slot");
         }
     }
 
@@ -512,6 +523,7 @@ class RunServiceProcessTest
             queued.interrupt();
             queued.join(10_000);
             assertFalse(queued.isAlive());
+            assertTrue(holder.thread.isAlive(), "the first run still held the slot");
         }
         assertEquals("RUN_BUSY", code.get());
         assertFalse(ran.get(), "no work ran without the slot");
