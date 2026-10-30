@@ -7,12 +7,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.AppenderBase;
 import ch.qos.logback.core.read.ListAppender;
+import com.sun.management.UnixOperatingSystemMXBean;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -502,6 +507,32 @@ class StoreSeedingTest
     }
 
 
+    @Test
+    void aSeedRequestPrintsWithoutItsKey()
+    {
+        assertEquals("Request[type=API, tag=null]",
+                new StoreSeedSource.Request(SeedType.API, null, KEY).toString());
+        assertEquals("Request[type=GITHUB_PKL, tag=v0.17.1]",
+                new StoreSeedSource.Request(SeedType.GITHUB_PKL, "v0.17.1", null).toString());
+    }
+
+
+    @Test
+    void theProductionApiSeedWithAKeyAsksTheLibrary(@TempDir Path aDir) throws IOException
+    {
+        // a key is configured: the seed goes to the (here unreachable) Library, it is never
+        // refused as keyless
+        Path staging = aDir.resolve("metadata-store.zip.seed-staging-1");
+        EngineStoreSeedSource source = new EngineStoreSeedSource("http://localhost:1/cdisc",
+                "http://localhost:1/api");
+        IOException e = assertThrows(IOException.class,
+                () -> source.seed(new StoreSeedSource.Request(SeedType.API, null, KEY), staging));
+        assertFalse(String.valueOf(e.getMessage()).contains("no CDISC Library API key"),
+                e.getMessage());
+        assertEquals(List.of(), names(aDir), "the scratch is removed, nothing is staged");
+    }
+
+
     /** A source writing "seed N" each call, reporting {@code aFailures} fetch failures. */
     static StoreSeedSource partial(AtomicInteger aCalls, List<String> aFailures)
     {
@@ -822,5 +853,163 @@ class StoreSeedingTest
                     .start().isEmpty(), "the configured source: nothing to do");
         }
         assertEquals(0, source.calls.get());
+    }
+
+
+    @Test
+    void theDecisionSaysWhichSourceSeededTheStore()
+    {
+        Path p = Path.of("store.zip");
+        StoreSeeding.Sidecar pkl = new StoreSeeding.Sidecar("GITHUB_PKL", "v1", "t", null);
+        StoreSeeding.Sidecar api = new StoreSeeding.Sidecar("API", null, "t", null);
+        assertEquals(
+                new StoreSeeding.Plan(false, "the store was seeded from the configured source"),
+                StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
+                        Optional.of(pkl)));
+        assertEquals(
+                new StoreSeeding.Plan(true,
+                        "the store was seeded from GITHUB_PKL v1, the configured source differs"),
+                StoreSeeding.decide(SeedType.API, null, p, EngineStore.Condition.OPEN,
+                        Optional.of(pkl)));
+        assertEquals(
+                new StoreSeeding.Plan(true,
+                        "the store was seeded from API, the configured source differs"),
+                StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
+                        Optional.of(api)));
+    }
+
+
+    @Test
+    void theScratchPrefixIsTheStoresName()
+    {
+        assertEquals("metadata-store.zip.seed-scratch-",
+                StoreSeeding.scratchPrefix(Path.of("vol", "metadata-store.zip.seed-staging-123")));
+        assertEquals("other.zip.seed-scratch-",
+                StoreSeeding.scratchPrefix(Path.of("vol", "other.zip")));
+    }
+
+
+    /** MED-3: running out of memory ends in SEED_FAILED with the remedy, never stuck SEEDING. */
+    @Test
+    void runningOutOfMemoryEndsInSeedFailed(@TempDir Path aDir) throws Exception
+    {
+        Path file = aDir.resolve("metadata-store.zip");
+        StoreSeedSource starved = (aRequest, aStaging) ->
+        {
+            throw new OutOfMemoryError("Java heap space");
+        };
+        try (EngineStore store = new EngineStore(file))
+        {
+            await(new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), starved).start());
+            assertEquals(EngineStore.Condition.SEED_FAILED, store.condition());
+            assertFalse(store.seeding());
+            assertEquals("seed failed (GITHUB_PKL v0.17.1): out of memory — give the service more"
+                    + " heap (JAVA_OPTS -Xmx)", store.seedStatus());
+        }
+        assertEquals(List.of("metadata-store.zip.seed.lock"), names(aDir), "no staging file left");
+    }
+
+
+    /** LOW-5: a lock that cannot be taken at all is told apart from one held elsewhere. */
+    @Test
+    void aSeedLockThatCannotBeTakenSaysWhy(@TempDir Path aDir) throws Exception
+    {
+        Path file = aDir.resolve("metadata-store.zip");
+        // a directory where the lock file belongs: opening it fails
+        Files.createDirectories(StoreSeeding.lockOf(file));
+        FakeSource source = new FakeSource();
+        try (EngineStore store = new EngineStore(file))
+        {
+            assertTrue(new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), source)
+                    .start().isEmpty());
+            assertEquals(EngineStore.Condition.SEED_FAILED, store.condition());
+            String status = store.seedStatus();
+            assertTrue(
+                    status.startsWith(
+                            "seed failed (GITHUB_PKL v0.17.1): the seed lock was not taken: "),
+                    status);
+            assertFalse(status.contains(aDir.toString()), status);
+        }
+        assertEquals(0, source.calls.get());
+    }
+
+
+    /**
+     * MED-2: the seed record failing after the store moved in is a status note, the store serves.
+     * The record is made unwritable at the "seeded" log line, which comes between the move and the
+     * record: a directory takes the record's place.
+     */
+    @Test
+    void aSeedRecordNotWrittenIsANoteAndTheStoreServes(@TempDir Path aDir) throws Exception
+    {
+        Path file = aDir.resolve("metadata-store.zip");
+        Logger log = (Logger) LoggerFactory.getLogger(StoreSeeding.class);
+        AppenderBase<ILoggingEvent> blocker = new AppenderBase<>()
+        {
+
+            @Override
+            protected void append(ILoggingEvent aEvent)
+            {
+                if (aEvent.getFormattedMessage().startsWith("metadata store seeded ("))
+                {
+                    try
+                    {
+                        Path sidecar = StoreSeeding.sidecarOf(file);
+                        Files.delete(sidecar);
+                        Files.createDirectories(sidecar.resolve("blocked"));
+                    }
+                    catch (IOException e)
+                    {
+                        throw new UncheckedIOException(e);
+                    }
+                }
+            }
+        };
+        blocker.start();
+        log.addAppender(blocker);
+        try (EngineStore store = new EngineStore(file))
+        {
+            await(new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), new FakeSource())
+                    .start());
+            assertTrue(store.available(), store.unavailableReason());
+            assertEquals("seeded GITHUB_PKL v0.17.1", provenance(store));
+            String status = store.seedStatus();
+            assertTrue(
+                    status.startsWith(
+                            "seeded (GITHUB_PKL v0.17.1) but the seed record was not written ("),
+                    status);
+            assertTrue(status.endsWith("); re-seeded at the next start"), status);
+            assertFalse(status.contains(aDir.toString()), status);
+        }
+        finally
+        {
+            log.detachAppender(blocker);
+        }
+    }
+
+
+    /** A lock refused in this JVM closes the channel it opened (no descriptor per attempt). */
+    @Test
+    void aRefusedSeedLockLeavesNoChannelOpen(@TempDir Path aDir) throws Exception
+    {
+        assumeTrue(
+                ManagementFactory.getOperatingSystemMXBean() instanceof UnixOperatingSystemMXBean,
+                "counts open descriptors");
+        UnixOperatingSystemMXBean os = (UnixOperatingSystemMXBean) ManagementFactory
+                .getOperatingSystemMXBean();
+        Path file = aDir.resolve("metadata-store.zip");
+        int attempts = 64;
+        try (StoreSeeding.SeedLock held = StoreSeeding.SeedLock.tryAcquire(file).orElseThrow())
+        {
+            assertNotNull(held);
+            long before = os.getOpenFileDescriptorCount();
+            for (int i = 0; i < attempts; i++)
+            {
+                assertTrue(StoreSeeding.SeedLock.tryAcquire(file).isEmpty(), "held");
+            }
+            long opened = os.getOpenFileDescriptorCount() - before;
+            assertTrue(opened < attempts / 2,
+                    opened + " descriptors left open by " + attempts + " refused attempts");
+        }
     }
 }
