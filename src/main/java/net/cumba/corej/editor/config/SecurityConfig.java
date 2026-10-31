@@ -203,6 +203,8 @@ public class SecurityConfig
             }
             else
             {
+                // the 403 a rule refusing a LOGGED-IN user (roles, per-workspace rights,
+                // @PreAuthorize) reaches, so such a refusal never reads as a CSRF failure
                 problem(resp, HttpStatus.FORBIDDEN, "FORBIDDEN", String.valueOf(ex.getMessage()));
             }
         };
