@@ -20,7 +20,8 @@ import org.jspecify.annotations.Nullable;
  *            {@code LOCATION}, {@code PARSE}, {@code SIDECAR}, …); the editor adds
  *            {@code RULE_ERRORS}, {@code PARKED}, {@code REPORTED_ABSENT}, {@code TIMEOUT},
  *            {@code WORKER_FAILED}, {@code TOO_LARGE} (the worker's report exceeded
- *            {@code editor.run.max-report-bytes})
+ *            {@code editor.run.max-report-bytes}), {@code INTERRUPTED} (the run was interrupted —
+ *            server shutdown)
  * @param detail
  *            the message
  * @param scopeGate

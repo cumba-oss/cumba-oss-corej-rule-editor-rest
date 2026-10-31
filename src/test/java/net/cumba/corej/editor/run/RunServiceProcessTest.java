@@ -349,6 +349,75 @@ class RunServiceProcessTest
     }
 
 
+    /**
+     * A2-1: a run whose caller is interrupted while the worker runs (a server shutdown) is reported
+     * {@code ABORTED INTERRUPTED}, not as a run that exceeded its timeout. The 60 s timeout cannot
+     * fire inside the test; any interrupt after the worker started reaches the wait for it.
+     */
+    @Test
+    void anInterruptedRunIsReportedInterruptedNotTimedOut() throws Exception
+    {
+        RunService runs = service(scripted("exec sleep 30", Duration.ofSeconds(60)));
+        Set<Long> before = new HashSet<>();
+        ProcessHandle.current().descendants().forEach(h -> before.add(h.pid()));
+        AtomicReference<RunReport> report = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicBoolean interrupted = new AtomicBoolean();
+        AtomicReference<@Nullable ProcessHandle> worker = new AtomicReference<>();
+        List<String> logged = logged(() ->
+        {
+            Thread caller = new Thread(() ->
+            {
+                try
+                {
+                    report.set(run(runs, RemoteRepo.SCENARIO_B_INVALID_TEXT));
+                }
+                catch (IOException | RuntimeException e)
+                {
+                    failure.set(e);
+                }
+                interrupted.set(Thread.currentThread().isInterrupted());
+            }, "run-caller");
+            caller.start();
+            try
+            {
+                await(() ->
+                {
+                    Optional<ProcessHandle> h = ProcessHandle.current().descendants()
+                            .filter(d -> !before.contains(d.pid()) && d.info().commandLine()
+                                    .map(c -> c.contains("sleep 30")).orElse(false))
+                            .findFirst();
+                    h.ifPresent(worker::set);
+                    return h.isPresent();
+                }, "the worker process");
+                caller.interrupt();
+                caller.join(30_000);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                throw new IOException(e);
+            }
+            assertFalse(caller.isAlive(), "the interrupted run returned");
+        });
+        assertNull(failure.get());
+        RunReport r = report.get();
+        assertNotNull(r);
+        assertEquals("ABORTED", r.outcome());
+        assertEquals("INTERRUPTED", r.code());
+        assertTrue(r.detail().contains("interrupted"), r.detail());
+        assertFalse(r.detail().contains("exceeded"), r.detail());
+        assertTrue(interrupted.get(), "the caller's interrupt is kept");
+        assertTrue(logged.stream().anyMatch(l -> l.contains("the run was interrupted")),
+                logged.toString());
+        assertTrue(logged.stream().noneMatch(l -> l.contains("killed after")), logged.toString());
+        ProcessHandle w = worker.get();
+        assertNotNull(w);
+        w.onExit().get(10, TimeUnit.SECONDS);
+        assertFalse(w.isAlive(), "the worker was killed");
+    }
+
+
     @Test
     void anInterruptedRunKillsItsDaemonWorkerAndKeepsTheInterrupt() throws Exception
     {

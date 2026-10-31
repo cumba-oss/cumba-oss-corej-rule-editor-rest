@@ -65,7 +65,8 @@ import org.springframework.stereotype.Component;
  * <p>
  * Limits: {@code editor.run.max-concurrent} workers at once, {@code max-queued} waiting (beyond
  * that {@code 503 RUN_BUSY}), {@code timeout} wall-clock after which the process is killed
- * ({@code ABORTED TIMEOUT}), {@code max-heap} as the worker's {@code -Xmx},
+ * ({@code ABORTED TIMEOUT}; a run interrupted while its worker runs — a server shutdown — is killed
+ * too and reported {@code ABORTED INTERRUPTED}), {@code max-heap} as the worker's {@code -Xmx},
  * {@code max-report-bytes} of answer ({@code ABORTED TOO_LARGE}, security review M5). Anonymous
  * runs have a pool of their own ({@code anonymous-max-concurrent}, {@code anonymous-max-queued},
  * {@code anonymous-timeout}; security review M4), so the public can never take a signed-in author's
@@ -82,6 +83,9 @@ public final class RunService
 
     /** The report code of a worker that answered more than {@code max-report-bytes}. */
     static final String TOO_LARGE = "TOO_LARGE";
+
+    /** The report code of a run interrupted while its worker ran (a server shutdown). */
+    static final String INTERRUPTED = "INTERRUPTED";
 
     /** How long past the timeout a worker's own watchdog halts it, should the parent not. */
     static final Duration WATCHDOG_MARGIN = Duration.ofSeconds(15);
@@ -607,6 +611,7 @@ public final class RunService
         Thread outPump = pump(process.getInputStream(), stdout);
         Thread feeder = feed(process, job);
         boolean finished;
+        boolean interrupted = false;
         try
         {
             finished = process.waitFor(aTimeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -615,6 +620,7 @@ public final class RunService
         {
             Thread.currentThread().interrupt();
             finished = false;
+            interrupted = true;
         }
         if (!finished)
         {
@@ -630,6 +636,14 @@ public final class RunService
             join(feeder);
             join(outPump);
             join(errPump);
+            if (interrupted)
+            {
+                LOG.warn("run worker killed: the run was interrupted (pid {})", process.pid());
+                return RunReport.stopped("ABORTED", INTERRUPTED,
+                        "the run was interrupted before its worker finished (e.g. server "
+                                + "shutdown) and the worker was killed",
+                        List.of(), millis(t0), "child");
+            }
             LOG.warn("run worker killed after {} (pid {})", aTimeout, process.pid());
             return RunReport.stopped("ABORTED", "TIMEOUT", "the run exceeded "
                     + aTimeout.toSeconds()
