@@ -254,12 +254,15 @@ class RunServiceProcessTest
     {
         // the worker exits before its output is complete (a process it left behind still writes;
         // the worker lives long enough for the pump to be reading): the report is read after the
-        // pump has drained the stream, not at the exit
+        // pump has drained the stream, not at the exit. The process left behind closes its error
+        // stream, so waiting for the error pump does not stand in for waiting for this one.
         Path report = dir.resolve("report.json");
         Files.writeString(report, Json.write(RunReport.stopped("FAIL", "PARSE",
                 "judged by the stand-in worker", List.of(), 1, "inline")));
-        RunReport r = run(service(scripted("(sleep 1; cat '" + report + "') &\nsleep 0.5\nexit 0",
-                Duration.ofSeconds(30))), RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        RunReport r = run(
+                service(scripted("(exec 2>&-; sleep 1; cat '" + report + "') &\nsleep 0.5\nexit 0",
+                        Duration.ofSeconds(30))),
+                RemoteRepo.SCENARIO_B_INVALID_TEXT);
         assertEquals("PARSE", r.code(), r.detail());
         assertEquals("judged by the stand-in worker", r.detail());
         assertEquals("child", r.worker());
