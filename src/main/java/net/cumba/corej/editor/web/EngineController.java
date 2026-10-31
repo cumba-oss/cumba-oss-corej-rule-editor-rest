@@ -444,13 +444,16 @@ public class EngineController
      * @throws EditorException
      *             400 {@code BAD_REQUEST} when {@code content} or {@code dataset} is missing; 400
      *             {@code CDT_UNREPRESENTABLE} when the block is not found or cannot be written so
-     *             that the parser reads it back; 413 {@code TOO_LARGE} for a buffer over the limit;
-     *             401 without a session on an instance serving no anonymous reads
+     *             that the parser reads it back; 400 {@code CDT_HEADER_READ_ONLY} when the
+     *             dataset's label, attrs or fence differ from the block's (the dataset line and
+     *             fence are read-only); 413 {@code TOO_LARGE} for a buffer over the limit; 401
+     *             without a session on an instance serving no anonymous reads
      */
     @PostMapping("/cdt/splice")
     @Operation(summary = "Rewrite one dataset block of a scenario text from the grid, addressed"
             + " by its index (else the first block of its name); everything else stays byte for"
-            + " byte (400 CDT_UNREPRESENTABLE with the engine's message)")
+            + " byte (400 CDT_UNREPRESENTABLE with the engine's message); the dataset line (label,"
+            + " attrs, fence) is read-only — a differing one answers 400 CDT_HEADER_READ_ONLY")
     public Dtos.CdtText cdtSplice(@AuthenticationPrincipal @Nullable SessionUser aUser,
             @RequestBody Dtos.CdtSplice aBody)
     {

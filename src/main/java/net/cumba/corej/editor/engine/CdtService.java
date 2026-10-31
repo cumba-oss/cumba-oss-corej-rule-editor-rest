@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.cumba.corej.editor.error.EditorException;
@@ -191,13 +192,15 @@ public final class CdtService
      * @throws EditorException
      *             {@code 400 CDT_UNREPRESENTABLE} with the engine's message when the document holds
      *             no such block (or the indexed block has another name), a column has no type, or a
-     *             cell / name cannot be written so that the parser reads it back
+     *             cell / name cannot be written so that the parser reads it back;
+     *             {@code 400 CDT_HEADER_READ_ONLY} when the dataset's label, attrs or fence differ
+     *             from the addressed block's — the dataset line and its fence are read-only in a
+     *             splice (edit them in the text)
      */
     public static String splice(String aText, Dataset aDataset, @Nullable Integer aIndex)
     {
-        CdtDataset.CdtDatasetBuilder builder = CdtDataset.builder().name(aDataset.name())
-                .label(aDataset.label()).fence(aDataset.fence());
-        aDataset.attrs().forEach(builder::attr);
+        // only the name: the block's dataset line and fence are kept verbatim by the rewrite
+        CdtDataset.CdtDatasetBuilder builder = CdtDataset.builder().name(aDataset.name());
         for (Column c : aDataset.columns())
         {
             CdtType type = CdtType.parse(c.type());
@@ -217,11 +220,17 @@ public final class CdtService
         try
         {
             CdtDocument document = CdtDocument.parse(aText);
+            CdtDocument.DatasetBlock block = addressed(document, aDataset.name(), aIndex);
+            List<String> lines = CdtDocument.splitKeepingTerminators(document.text());
+            String own = String.join("", lines.subList(block.headerLine(), block.end()));
+            requireUnchangedHeader(aDataset, CdtParser.parseFirst(own, "block"));
             if (aIndex == null)
             {
                 return document.withDataset(builder.build()).text();
             }
-            return spliceAt(document, aIndex, builder.build());
+            String rewritten = CdtDocument.parse(own).withDataset(builder.build()).text();
+            return String.join("", lines.subList(0, block.headerLine())) + rewritten
+                    + String.join("", lines.subList(block.end(), lines.size()));
         }
         catch (CdtParseException | IllegalArgumentException | IllegalStateException e)
         {
@@ -233,13 +242,27 @@ public final class CdtService
 
 
     /**
-     * The block at an index rewritten: the engine's {@code withDataset} addresses by name only (the
-     * first of a name), so the block's own lines are spliced as a document of their own and put
-     * back in place — every byte outside the block unchanged, as {@code withDataset} guarantees
-     * inside one.
+     * The block a splice addresses: by index (0-based, file order; it must carry the dataset's
+     * name, case-insensitively), else the first block of the name. A block at an index is rewritten
+     * as a document of its own and put back in place, since the engine's {@code withDataset}
+     * addresses by name only (the first of a name) — every byte outside the block unchanged, as
+     * {@code withDataset} guarantees inside one.
+     *
+     * @throws IllegalArgumentException
+     *             when the document holds no such block (the caller's {@code CDT_UNREPRESENTABLE})
      */
-    private static String spliceAt(CdtDocument aDocument, int aIndex, CdtDataset aDataset)
+    private static CdtDocument.DatasetBlock addressed(CdtDocument aDocument, String aName,
+            @Nullable Integer aIndex)
     {
+        if (aIndex == null)
+        {
+            CdtDocument.DatasetBlock block = aDocument.dataset(aName);
+            if (block == null)
+            {
+                throw new IllegalArgumentException("no dataset " + aName + " in the document");
+            }
+            return block;
+        }
         List<CdtDocument.DatasetBlock> blocks = aDocument.datasets();
         if (aIndex < 0 || aIndex >= blocks.size())
         {
@@ -247,16 +270,44 @@ public final class CdtService
                     + blocks.size() + " block(s))");
         }
         CdtDocument.DatasetBlock block = blocks.get(aIndex);
-        if (!block.name().equalsIgnoreCase(aDataset.getName()))
+        if (!block.name().equalsIgnoreCase(aName))
         {
-            throw new IllegalArgumentException("dataset block #" + aIndex + " is " + block.name()
-                    + ", not " + aDataset.getName());
+            throw new IllegalArgumentException(
+                    "dataset block #" + aIndex + " is " + block.name() + ", not " + aName);
         }
-        List<String> lines = CdtDocument.splitKeepingTerminators(aDocument.text());
-        String own = String.join("", lines.subList(block.headerLine(), block.end()));
-        String rewritten = CdtDocument.parse(own).withDataset(aDataset).text();
-        return String.join("", lines.subList(0, block.headerLine())) + rewritten
-                + String.join("", lines.subList(block.end(), lines.size()));
+        return block;
+    }
+
+
+    /**
+     * Refuses a splice whose dataset line or fence differs from the block's (owner ruling A2-E-9
+     * (a)): label and fence compared exactly ({@code null} is "no label", as the parse reports it),
+     * attrs as a map, order-free.
+     *
+     * @throws EditorException
+     *             {@code 400 CDT_HEADER_READ_ONLY} naming the differing fields
+     */
+    private static void requireUnchangedHeader(Dataset aDataset, CdtDataset aBlock)
+    {
+        List<String> differ = new ArrayList<>(3);
+        if (!Objects.equals(aDataset.label(), aBlock.getLabel()))
+        {
+            differ.add("label");
+        }
+        if (!aDataset.attrs().equals(aBlock.getAttrs()))
+        {
+            differ.add("attrs");
+        }
+        if (!Objects.equals(aDataset.fence(), aBlock.getFence()))
+        {
+            differ.add("fence");
+        }
+        if (!differ.isEmpty())
+        {
+            throw headerReadOnly("dataset " + aBlock.getName() + ": " + String.join(", ", differ)
+                    + " differ from the text — the dataset line and its fence are read-only in a "
+                    + "grid splice; edit them in the text");
+        }
     }
 
 
@@ -456,6 +507,12 @@ public final class CdtService
     static EditorException unrepresentable(String aMessage)
     {
         return new EditorException(HttpStatus.BAD_REQUEST, "CDT_UNREPRESENTABLE", aMessage);
+    }
+
+
+    static EditorException headerReadOnly(String aMessage)
+    {
+        return new EditorException(HttpStatus.BAD_REQUEST, "CDT_HEADER_READ_ONLY", aMessage);
     }
 
 

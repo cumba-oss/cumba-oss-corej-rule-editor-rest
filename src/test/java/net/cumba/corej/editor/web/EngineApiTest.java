@@ -307,6 +307,33 @@ class EngineApiTest
     }
 
 
+    /**
+     * A2-E-9: the dataset line is read-only in a splice. A changed label answers 400
+     * CDT_HEADER_READ_ONLY (it used to answer 200 and drop the edit); the block as the parse gave
+     * it is written.
+     */
+    @Test
+    void aSpliceThatChangesTheDatasetLineIsRefused() throws Exception
+    {
+        MockHttpSession s = login(mvc, "rv", FakeForge.READ_TOKEN);
+        String csrf = csrf(mvc, s);
+        MvcResult parsed = mvc
+                .perform(json(post("/api/cdt/parse"), s, csrf,
+                        "{\"content\":" + quote(RemoteRepo.SCENARIO_B_INVALID_TEXT) + "}"))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode dataset = body(parsed).path("datasets").get(0);
+        mvc.perform(json(post("/api/cdt/splice"), s, csrf, "{\"content\":"
+                + quote(RemoteRepo.SCENARIO_B_INVALID_TEXT) + ",\"dataset\":" + dataset + "}"))
+                .andExpect(status().isOk());
+        ((tools.jackson.databind.node.ObjectNode) dataset).put("label", "Adverse Event Log");
+        assertEquals("CDT_HEADER_READ_ONLY", code(mvc
+                .perform(json(post("/api/cdt/splice"), s, csrf,
+                        "{\"content\":" + quote(RemoteRepo.SCENARIO_B_INVALID_TEXT)
+                                + ",\"dataset\":" + dataset + "}"))
+                .andExpect(status().isBadRequest()).andReturn()));
+    }
+
+
     @Test
     void theFunctionCatalogueCacheIsBounded()
     {

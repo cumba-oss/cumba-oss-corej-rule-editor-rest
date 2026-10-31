@@ -326,8 +326,9 @@ public final class Dtos
 
 
     /** {@code POST /api/cdt/splice}: the text and the one dataset block the grid rewrote. */
-    public record CdtSplice(String content, CdtService.Dataset dataset, @Schema(
-            description = "the block's position in /api/cdt/parse's datasets (0-based); null addresses the first block of dataset.name — send it: a scenario may hold two blocks of one name") @Nullable Integer index)
+    public record CdtSplice(String content, @Schema(
+            description = "the block as /api/cdt/parse returned it with columns / rows edited; name, label, attrs and fence must equal the block's — the dataset line and fence are read-only") CdtService.Dataset dataset,
+            @Schema(description = "the block's position in /api/cdt/parse's datasets (0-based); null addresses the first block of dataset.name — send it: a scenario may hold two blocks of one name") @Nullable Integer index)
     {
     }
 

@@ -159,7 +159,8 @@
             "type" : "string"
           },
           "dataset" : {
-            "$ref" : "#/components/schemas/Dataset"
+            "$ref" : "#/components/schemas/Dataset",
+            "description" : "the block as /api/cdt/parse returned it with columns / rows edited; name, label, attrs and fence must equal the block's — the dataset line and fence are read-only"
           },
           "index" : {
             "description" : "the block's position in /api/cdt/parse's datasets (0-based); null addresses the first block of dataset.name — send it: a scenario may hold two blocks of one name",
@@ -1938,7 +1939,7 @@
             "description" : "OK"
           }
         },
-        "summary" : "Rewrite one dataset block of a scenario text from the grid, addressed by its index (else the first block of its name); everything else stays byte for byte (400 CDT_UNREPRESENTABLE with the engine's message)",
+        "summary" : "Rewrite one dataset block of a scenario text from the grid, addressed by its index (else the first block of its name); everything else stays byte for byte (400 CDT_UNREPRESENTABLE with the engine's message); the dataset line (label, attrs, fence) is read-only — a differing one answers 400 CDT_HEADER_READ_ONLY",
         "tags" : [ "engine" ]
       }
     },

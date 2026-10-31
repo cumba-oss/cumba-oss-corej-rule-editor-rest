@@ -8,11 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import net.cumba.corej.editor.error.EditorException;
 import net.cumba.corej.editor.testing.RemoteRepo;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /** The grid's parse / splice / expectations over the engine's {@code CdtDocument} (§5.6, §12). */
 class CdtServiceTest
@@ -205,6 +210,138 @@ class CdtServiceTest
                 second.columns(), List.of(List.of("x")));
         assertEquals("CDT_UNREPRESENTABLE",
                 assertThrows(EditorException.class, () -> CdtService.splice(TWO_AE, dm, 0)).code());
+    }
+
+    /** A block with a label, two attrs and a five-dash fence; a second block without a label. */
+    static final String HEADED = """
+            #!RuleTest
+            #test X expect=noViolation domain=DM
+            dataset DM label="Demographics" origin=CRF source=SDTM
+            col A type=Char
+            -----
+            x
+            -----
+            dataset AE
+            col B type=Char
+            ---
+            y
+            ---
+            """;
+
+    private static CdtService.Dataset withHeader(CdtService.Dataset aBlock, String aLabel,
+            Map<String, String> aAttrs, String aFence)
+    {
+        return new CdtService.Dataset(aBlock.name(), aLabel, aAttrs, aFence, aBlock.columns(),
+                List.of(List.of("x"), List.of("z")));
+    }
+
+
+    static Stream<Arguments> headerEdits()
+    {
+        Map<String, String> attrs = Map.of("origin", "CRF", "source", "SDTM");
+        Map<String, String> changed = new LinkedHashMap<>(attrs);
+        changed.put("origin", "DERIVED");
+        Map<String, String> added = new LinkedHashMap<>(attrs);
+        added.put("extra", "1");
+        Map<String, String> removed = Map.of("origin", "CRF");
+        return Stream.of(Arguments.of("Demographix", attrs, "-----", List.of("label")),
+                Arguments.of("Demographics", changed, "-----", List.of("attrs")),
+                Arguments.of("Demographics", added, "-----", List.of("attrs")),
+                Arguments.of("Demographics", removed, "-----", List.of("attrs")),
+                Arguments.of("Demographics", attrs, "---", List.of("fence")),
+                Arguments.of("Demographix", changed, "-----", List.of("label", "attrs")));
+    }
+
+
+    /**
+     * A2-E-9 (owner ruling (a), RL-P2/P3): the dataset line and its fence are read-only in a
+     * splice. A label, attrs or fence that differ from the block's are refused with 400
+     * CDT_HEADER_READ_ONLY naming exactly the differing fields — never written, never silently
+     * dropped.
+     */
+    @ParameterizedTest
+    @MethodSource("headerEdits")
+    void aSpliceThatChangesTheHeaderIsRefusedNamingTheFields(String aLabel,
+            Map<String, String> aAttrs, String aFence, List<String> aFields)
+    {
+        CdtService.Dataset dm = CdtService.parse(HEADED).datasets().get(0);
+        CdtService.Dataset edited = withHeader(dm, aLabel, aAttrs, aFence);
+        for (Integer index : java.util.Arrays.asList(null, 0))
+        {
+            EditorException e = assertThrows(EditorException.class,
+                    () -> CdtService.splice(HEADED, edited, index));
+            assertEquals(400, e.status().value());
+            assertEquals("CDT_HEADER_READ_ONLY", e.code());
+            assertTrue(
+                    e.getMessage().startsWith(
+                            "dataset DM: " + String.join(", ", aFields) + " differ from the text"),
+                    e.getMessage());
+        }
+    }
+
+
+    /** By index the header is compared with the indexed block, not with the first of the name. */
+    @Test
+    void aSpliceByIndexComparesTheIndexedBlock()
+    {
+        String text = TWO_AE.replaceFirst("dataset AE\n", "dataset AE label=\"One\"\n").replace(
+                "# between the blocks\ndataset AE\n",
+                "# between the blocks\ndataset AE label=\"Two\"\n");
+        CdtService.Parsed p = CdtService.parse(text);
+        CdtService.Dataset first = p.datasets().get(0);
+        CdtService.Dataset second = p.datasets().get(1);
+        assertEquals("Two", second.label());
+        CdtService.Dataset asSecond = new CdtService.Dataset(second.name(), "Two", second.attrs(),
+                second.fence(), second.columns(), List.of(List.of("edited")));
+        String out = CdtService.splice(text, asSecond, 1);
+        assertEquals(List.of(List.of("edited")), CdtService.parse(out).datasets().get(1).rows());
+        CdtService.Dataset asFirst = new CdtService.Dataset(second.name(), first.label(),
+                second.attrs(), second.fence(), second.columns(), List.of(List.of("edited")));
+        EditorException e = assertThrows(EditorException.class,
+                () -> CdtService.splice(text, asFirst, 1));
+        assertEquals("CDT_HEADER_READ_ONLY", e.code());
+    }
+
+
+    /** An index outside the blocks is still today's refusal, not a 500 from the header lookup. */
+    @Test
+    void aSpliceByABadIndexIsStillUnrepresentable()
+    {
+        CdtService.Dataset dm = CdtService.parse(HEADED).datasets().get(0);
+        for (int index : new int[]
+        {
+                2, -1
+        })
+        {
+            EditorException e = assertThrows(EditorException.class,
+                    () -> CdtService.splice(HEADED, dm, index));
+            assertEquals(400, e.status().value());
+            assertEquals("CDT_UNREPRESENTABLE", e.code());
+        }
+    }
+
+
+    /**
+     * A splice that echoes the header as {@code /api/cdt/parse} gave it (the SPA's every splice) is
+     * written as before — a block without a label echoes {@code null} — by name and by index.
+     */
+    @Test
+    void aSpliceThatEchoesTheParsedHeaderIsWritten()
+    {
+        CdtService.Parsed p = CdtService.parse(HEADED);
+        CdtService.Dataset dm = p.datasets().get(0);
+        CdtService.Dataset ae = p.datasets().get(1);
+        assertNull(ae.label());
+        CdtService.Dataset dmRows = new CdtService.Dataset(dm.name(), dm.label(), dm.attrs(),
+                dm.fence(), dm.columns(), List.of(List.of("x"), List.of("z")));
+        CdtService.Dataset aeRows = new CdtService.Dataset(ae.name(), ae.label(), ae.attrs(),
+                ae.fence(), ae.columns(), List.of(List.of("y"), List.of("w")));
+        String dmOut = HEADED.replace("x\n-----\n", "x\nz\n-----\n");
+        String aeOut = HEADED.replace("y\n---\n", "y\nw\n---\n");
+        assertEquals(dmOut, CdtService.splice(HEADED, dmRows));
+        assertEquals(dmOut, CdtService.splice(HEADED, dmRows, 0));
+        assertEquals(aeOut, CdtService.splice(HEADED, aeRows));
+        assertEquals(aeOut, CdtService.splice(HEADED, aeRows, 1));
     }
 
 
