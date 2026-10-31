@@ -352,8 +352,8 @@ public final class CdtService
                         "the scenario has no #test line whose expect= could be set");
             }
             lines.set(test, rewriteExpect(lines.get(test), aExpect));
-            lines.removeIf(l -> VERDICT_BOUND_LINE.matcher(l.strip()).find()
-                    && !admits(l.strip(), aExpect));
+            // a proposable verdict (violation / noViolation) admits no verdict-bound directive
+            lines.removeIf(l -> VERDICT_BOUND_LINE.matcher(l.strip()).find());
         }
         lines.removeIf(l -> EXPECTATION_LINE.matcher(l.strip()).find());
         int insertAt = lines.size();
@@ -407,14 +407,6 @@ public final class CdtService
                 }
             }
         }
-    }
-
-
-    /** Whether a verdict-bound directive line survives the verdict. */
-    private static boolean admits(String aDirective, String aExpect)
-    {
-        return aDirective.startsWith("#expect-execution-error") ? "executionError".equals(aExpect)
-                : "skipped".equals(aExpect);
     }
 
 
