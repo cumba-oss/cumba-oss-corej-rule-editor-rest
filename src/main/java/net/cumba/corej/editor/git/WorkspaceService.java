@@ -114,13 +114,6 @@ public final class WorkspaceService
     }
 
 
-    /** The transport timeout every workspace of this service uses, in seconds. */
-    public int gitTimeoutSeconds()
-    {
-        return gitTimeoutSeconds;
-    }
-
-
     Path hooksDir()
     {
         return hooksDir;
