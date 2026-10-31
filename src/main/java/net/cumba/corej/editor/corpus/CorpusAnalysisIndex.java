@@ -523,12 +523,6 @@ public class CorpusAnalysisIndex
     }
 
 
-    Index build(CorpusSource aSource) throws IOException
-    {
-        return build(aSource, "", Map.of());
-    }
-
-
     private Index build(CorpusSource aSource, String aHead, Map<String, String> aChangeHashes)
         throws IOException
     {
