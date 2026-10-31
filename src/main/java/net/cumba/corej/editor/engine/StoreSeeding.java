@@ -276,11 +276,8 @@ public class StoreSeeding
         {
             try
             {
+                // an empty lock is LOCK_HELD below, where a seed would start
                 lock = lockAndSweep(target);
-                if (lock.isEmpty() && config.getType() != SeedType.NONE)
-                {
-                    lockProblem = LOCK_HELD;
-                }
             }
             catch (IOException | RuntimeException e)
             {
