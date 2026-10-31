@@ -178,8 +178,13 @@ class EngineControllerTest
                     () -> f.controller.cdtSplice(null, new Dtos.CdtSplice(BIG, ae, null)));
             assertRefused("UNAUTHENTICATED",
                     () -> f.controller.cdtSplice(null, new Dtos.CdtSplice(SMALL, ae, null)));
+            assertRefused(EngineController.TOO_LARGE, () -> f.controller.cdtExpectations(null,
+                    new Dtos.CdtExpectations(BIG, List.of(), null)));
             assertRefused("UNAUTHENTICATED", () -> f.controller.cdtExpectations(null,
                     new Dtos.CdtExpectations(SMALL, List.of(), null)));
+            // exactly the limit is no refusal: the request goes on to the reader gate
+            assertRefused("UNAUTHENTICATED", () -> f.controller.cdtParse(null,
+                    new Dtos.CdtParse("#".repeat(MAX)), request()));
         }
     }
 

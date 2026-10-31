@@ -607,6 +607,7 @@ class WorkspaceTest
         ws.setIdentity("Michael", "mw@example.test");
         StoredConfig c = Git.open(ws.directory().toFile()).getRepository().getConfig();
         assertEquals("Michael", c.getString("user", null, "name"));
+        assertEquals("mw@example.test", c.getString("user", null, "email"));
         assertTrue(ws.lastUsed().isAfter(Instant.EPOCH));
         assertFalse(ws.status().paths().contains(Workspace.LAST_USED_MARKER),
                 "nothing the editor keeps shows in git status");

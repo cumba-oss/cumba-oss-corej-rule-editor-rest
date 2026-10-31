@@ -63,6 +63,17 @@ class RuleAnalyserTest
 
 
     @Test
+    void aBufferOutsideTheChecksTreeIsAnalysedWithoutASidecar() throws IOException
+    {
+        // no canonical check path, so no docs sidecar is looked up: the buffer alone is analysed
+        Analysis a = analyser.analyse(corpus(), "scratch/CDISC-CG0270.yaml",
+                RemoteRepo.CHECK_B_TEXT, null);
+        assertEquals(RemoteRepo.RULE_B, a.coreId());
+        assertTrue(a.loaded(), a.diagnostics().toString());
+    }
+
+
+    @Test
     void aLoadedRuleHasDerivedFieldsScopeAndReferences() throws IOException
     {
         Analysis a = analyser.analyse(corpus(), RemoteRepo.CHECK_B, RemoteRepo.CHECK_B_TEXT, null);
@@ -345,6 +356,7 @@ class RuleAnalyserTest
                 RuleAnalyser.docsPathOf("rules-src/checks/FDA/FDA-SD1142.yaml"));
         assertNull(RuleAnalyser.docsPathOf("rules-src/docs/FDA/FDA-SD1142.yaml"));
         assertNull(RuleAnalyser.docsPathOf("rules-src/checks/FDA/sub/FDA-SD1142.yaml"));
+        assertNull(RuleAnalyser.docsPathOf("rules-src/checks//FDA-SD1142.yaml"), "no family");
         assertNull(RuleAnalyser.readCheck("- a list, not a mapping\n"));
         assertNull(RuleAnalyser.readCheck("[broken"));
     }
