@@ -88,6 +88,8 @@ class AccessTest
         long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
         while (!aWorkspace.lock().hasQueuedThread(aThread))
         {
+            // a request that ended without queuing never will: fail now, not at the deadline
+            assertTrue(aThread.isAlive(), "the request ended without queuing on the lock");
             assertTrue(System.nanoTime() < deadline, "the request never queued on the lock");
             Thread.sleep(5);
         }
