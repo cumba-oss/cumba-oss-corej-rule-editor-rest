@@ -292,13 +292,6 @@ public class CorpusAnalysisIndex
     }
 
 
-    /** The cache key of a view (its {@link Request#key()}). */
-    static String key(Access.View aView) throws IOException
-    {
-        return prepare(aView).key();
-    }
-
-
     /**
      * The index of a prepared request, built on first use — outside any workspace lock, once per
      * key however many requests ask at the same time (single-flight), incrementally from a cached

@@ -270,10 +270,9 @@ class CorpusAnalysisIndexTest
                 RemoteRepo.CHECK_B_TEXT.replace("AETERM == \"\"", "AETERM == \"X\""));
         CorpusAnalysisIndex.Index edited = index.of(view(source, "h2", modified));
         assertNotEquals(dirty, edited, "the same path with other content is another key");
-        assertEquals(CorpusAnalysisIndex.key(view(source, "h2", Map.of())),
-                CorpusAnalysisIndex
-                        .key(view(source, "h2", Map.of("pom.xml", ChangedFile.Kind.MODIFIED))),
-                "a change outside the corpus trees does not enter the key");
+        assertSame(index.of(view(source, "h2", Map.of())),
+                index.of(view(source, "h2", Map.of("pom.xml", ChangedFile.Kind.MODIFIED))),
+                "a change outside the corpus trees does not enter the key: the cached index");
     }
 
 
