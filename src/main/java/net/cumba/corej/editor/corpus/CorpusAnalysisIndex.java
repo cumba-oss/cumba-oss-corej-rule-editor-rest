@@ -495,14 +495,12 @@ public class CorpusAnalysisIndex
                 return CorpusLayout.ruleId(parts[1]);
             }
         }
+        // <scenarios>/<family dir>/<RULE-ID>/<file>: the rule is the middle segment; a path outside
+        // the three trees (prepare keeps none) is no rule's file either
         String prefix = CorpusLayout.SCENARIOS + "/";
-        if (aPath.startsWith(prefix))
-        {
-            // <scenarios>/<family dir>/<RULE-ID>/<file>: the rule is the middle segment
-            String[] parts = aPath.substring(prefix.length()).split("/", -1);
-            return parts.length == 3 ? parts[1] : null;
-        }
-        return null;
+        String[] parts = aPath.startsWith(prefix) ? aPath.substring(prefix.length()).split("/", -1)
+                : new String[0];
+        return parts.length == 3 ? parts[1] : null;
     }
 
 

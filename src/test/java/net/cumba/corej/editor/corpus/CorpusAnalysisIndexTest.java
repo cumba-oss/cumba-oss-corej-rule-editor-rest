@@ -476,6 +476,11 @@ class CorpusAnalysisIndexTest
         source.put(loose, "suites");
         assertEquals(rules,
                 summariesFor(source, "h-attr-3", Map.of(loose, ChangedFile.Kind.UNTRACKED)));
+        // a checks-tree path one directory too deep has the wrong shape: no rule's, a full rebuild
+        String deep = CorpusLayout.CHECKS + "/CDISC/sub/CDISC-CG0001.yaml";
+        source.put(deep, "deep");
+        assertEquals(rules,
+                summariesFor(source, "h-attr-4", Map.of(deep, ChangedFile.Kind.UNTRACKED)));
     }
 
 
