@@ -323,8 +323,15 @@ class RunServiceProcessTest
             h.ifPresent(worker::set);
             return h.isPresent();
         }, "the worker process");
-        await(() -> !threads("run-worker-stdin").isEmpty()
-                && threads("run-worker-pump").size() >= 2, "the feeder and the two pumps");
+        await(() -> threads("run-worker-pump").size() >= 2, "the two pumps");
+        // the feeder is started right after the pumps; bounded briefly, so a feeder that died at
+        // once fails here rather than at the long await's deadline
+        long feederDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (threads("run-worker-stdin").isEmpty() && System.nanoTime() < feederDeadline)
+        {
+            Thread.sleep(10);
+        }
+        assertFalse(threads("run-worker-stdin").isEmpty(), "the feeder writes the job");
         for (Thread t : threads("run-worker-stdin"))
         {
             assertTrue(t.isDaemon(), "the feeder is a daemon");

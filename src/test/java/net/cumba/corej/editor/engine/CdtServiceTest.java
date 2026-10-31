@@ -149,6 +149,18 @@ class CdtServiceTest
         assertEquals(1, p.directives().size());
     }
 
+
+    @Test
+    void aPreludeWithoutADatasetYieldsEveryDirectiveToItsEnd()
+    {
+        // no dataset line ends the scan: it runs to the last line and no further
+        List<CdtService.Directive> d = CdtService
+                .directives("#!RuleTest\n#test X expect=violation domain=AE\n#reported-absent TS");
+        assertEquals(List.of("test", "reported-absent"),
+                d.stream().map(CdtService.Directive::name).toList());
+        assertEquals(3, d.get(1).line());
+    }
+
     static final String TWO_AE = """
             #!RuleTest
             #test X expect=violation domain=AE

@@ -60,6 +60,8 @@ class RequestSizeFilterTest
         MockHttpServletRequest r = new MockHttpServletRequest("POST", "/api/analyse");
         r.setContent(new byte[11]);
         MockHttpServletResponse resp = new MockHttpServletResponse();
+        resp.setDefaultCharacterEncoding("ISO-8859-1"); // a container's default: the filter says
+                                                        // UTF-8
         AtomicReference<ServletRequest> reached = new AtomicReference<>();
         f.doFilter(r, resp, (req, res) -> reached.set(req));
         assertEquals(413, resp.getStatus());
