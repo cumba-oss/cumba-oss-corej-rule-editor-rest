@@ -26,15 +26,6 @@ public final class SessionCredentials
     }
 
 
-    /**
-     * The credentials as given at login, for the forge API calls of the session.
-     */
-    public ForgeCredentials forge()
-    {
-        return credentials;
-    }
-
-
     /** A fresh provider for one git operation. */
     public CredentialsProvider git()
     {
