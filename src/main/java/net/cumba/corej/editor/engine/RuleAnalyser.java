@@ -218,12 +218,6 @@ public class RuleAnalyser
     }
 
 
-    Analysis toAnalysis(AssembledRule aAssembled, @Nullable JsonNode aCheck)
-    {
-        return toAnalysis(aAssembled, aCheck, aAssembled.rule(), aAssembled.rule());
-    }
-
-
     /**
      * @param aInsight
      *            the rule the derived fields and references are read from: the assembled one, or
