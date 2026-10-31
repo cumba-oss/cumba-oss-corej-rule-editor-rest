@@ -249,20 +249,78 @@ class RunServiceProcessTest
     }
 
 
-    @Test
-    void theReportIsReadOnceTheWorkersOutputHasDrained() throws IOException
+    /**
+     * A worker script that exits once {@code aFlag} exists, leaving behind a process that runs
+     * {@code aPrepare}, waits for the flag and then until the worker is gone (reaped), and only
+     * then runs {@code aLate}: the late output always comes after the worker's exit.
+     */
+    private static String lateAfterExit(Path aFlag, String aPrepare, String aLate)
     {
-        // the worker exits before its output is complete (a process it left behind still writes;
-        // the worker lives long enough for the pump to be reading): the report is read after the
-        // pump has drained the stream, not at the exit. The process left behind closes its error
-        // stream, so waiting for the error pump does not stand in for waiting for this one.
+        String flagged = "while [ ! -f '" + aFlag + "' ]; do sleep 0.05; done";
+        return "p=$$\n(" + aPrepare + "; " + flagged
+                + "; while kill -0 $p 2>/dev/null; do sleep 0.05; done; " + aLate + ") &\n"
+                + flagged;
+    }
+
+
+    /**
+     * Writes {@code aFlag} once two new worker pumps are blocked in a read (bounded; the flag is
+     * written in any case, so a script waiting for it always ends): the JDK closes a dead process's
+     * pipe unless its pump is reading at the exit, so the latch replaces a guess at timing.
+     */
+    private static Thread openOncePumpsRead(Path aFlag)
+    {
+        Set<Long> old = new HashSet<>();
+        threads("run-worker-pump").forEach(t -> old.add(t.threadId()));
+        Thread t = new Thread(() ->
+        {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            try
+            {
+                while (System.nanoTime() < deadline
+                        && Thread.getAllStackTraces().entrySet().stream()
+                                .filter(e -> "run-worker-pump".equals(e.getKey().getName())
+                                        && !old.contains(e.getKey().threadId()))
+                                .filter(e -> java.util.Arrays.stream(e.getValue())
+                                        .anyMatch(f -> f.getMethodName().startsWith("read")
+                                                && f.getClassName().contains("InputStream")))
+                                .count() < 2)
+                {
+                    Thread.sleep(10);
+                }
+                Files.writeString(aFlag, "");
+            }
+            catch (IOException e)
+            {
+                throw new java.io.UncheckedIOException(e);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+        }, "pumps-latch");
+        t.start();
+        return t;
+    }
+
+
+    @Test
+    void theReportIsReadOnceTheWorkersOutputHasDrained() throws Exception
+    {
+        // the worker exits before its output is complete (a process it left behind writes after
+        // the exit, while the pump reads): the report is read after the pump has drained the
+        // stream, not at the exit. The process left behind closes its error stream, so waiting
+        // for the error pump does not stand in for waiting for this one.
         Path report = dir.resolve("report.json");
         Files.writeString(report, Json.write(RunReport.stopped("FAIL", "PARSE",
                 "judged by the stand-in worker", List.of(), 1, "inline")));
-        RunReport r = run(
-                service(scripted("(exec 2>&-; sleep 1; cat '" + report + "') &\nsleep 0.5\nexit 0",
-                        Duration.ofSeconds(30))),
-                RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        Path flag = dir.resolve("pumps-reading");
+        RunService runs = service(
+                scripted(lateAfterExit(flag, "exec 2>&-", "cat '" + report + "'") + "\nexit 0",
+                        Duration.ofSeconds(30)));
+        Thread latch = openOncePumpsRead(flag);
+        RunReport r = run(runs, RemoteRepo.SCENARIO_B_INVALID_TEXT);
+        latch.join(10_000);
         assertEquals("PARSE", r.code(), r.detail());
         assertEquals("judged by the stand-in worker", r.detail());
         assertEquals("child", r.worker());
@@ -270,19 +328,22 @@ class RunServiceProcessTest
 
 
     @Test
-    void theWorkersErrorOutputReachesTheServerLog() throws IOException
+    void theWorkersErrorOutputReachesTheServerLog() throws Exception
     {
         // "the server log has its output": the stderr pump is drained before the warning is
         // written, also when the output comes after the exit; the configured tail is kept whole.
         // One write: the JDK closes a dead process's pipe as soon as its pump is between reads.
         String said = "x".repeat(1000) + " the worker said this";
+        Path flag = dir.resolve("pumps-reading");
         EditorProperties p = scripted(
-                "(exec 1>&-; sleep 1; echo '" + said + "' >&2) &\nsleep 0.5\nexit 2",
+                lateAfterExit(flag, "exec 1>&-", "echo '" + said + "' >&2") + "\nexit 2",
                 Duration.ofSeconds(30));
         p.getRun().setWorkerLogBytes(2048);
         RunService runs = service(p);
         AtomicReference<RunReport> r = new AtomicReference<>();
+        Thread latch = openOncePumpsRead(flag);
         List<String> logged = logged(() -> r.set(run(runs, RemoteRepo.SCENARIO_B_INVALID_TEXT)));
+        latch.join(10_000);
         assertEquals("WORKER_FAILED", r.get().code());
         assertTrue(logged.contains("run worker exit 2: " + said + "\n"), logged.toString());
     }

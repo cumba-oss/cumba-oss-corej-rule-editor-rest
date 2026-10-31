@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.cumba.corej.editor.testing.FakeForge;
 import net.cumba.corej.editor.testing.RemoteRepo;
 import net.cumba.corej.editor.testing.TestDirs;
@@ -19,6 +20,7 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -37,6 +39,8 @@ final class ApiTestSupport
     private static Path root;
 
     private static RemoteRepo remote;
+
+    private static final AtomicInteger CLIENTS = new AtomicInteger();
 
     private ApiTestSupport()
     {
@@ -98,13 +102,40 @@ final class ApiTestSupport
     }
 
 
-    /** The SPA's login: fetch the CSRF token, POST the credentials with it. */
+    /**
+     * A peer address no other request of this JVM used (RFC 2544 benchmark range): a login from it
+     * starts a fresh per-client login bucket, so a login never depends on how many logins ran
+     * before it in the same context (a cached context outlives its test class, and under Pitest
+     * every mutant re-runs the same logins within the minute).
+     */
+    static RequestPostProcessor freshClient()
+    {
+        String address = freshAddress();
+        return r ->
+        {
+            r.setRemoteAddr(address);
+            return r;
+        };
+    }
+
+
+    /** A client address no other request of this JVM used (see {@link #freshClient}). */
+    static String freshAddress()
+    {
+        int n = CLIENTS.incrementAndGet();
+        return "198.18." + (n / 250 % 250) + "." + (n % 250 + 1);
+    }
+
+
+    /**
+     * The SPA's login: fetch the CSRF token, POST the credentials with it (from a fresh client).
+     */
     static MockHttpSession login(MockMvc aMvc, String aLogin, String aToken) throws Exception
     {
         MockHttpSession session = new MockHttpSession();
         String csrf = csrf(aMvc, session);
-        aMvc.perform(post("/api/session/login").session(session).header(CSRF_HEADER, csrf)
-                .contentType(MediaType.APPLICATION_JSON)
+        aMvc.perform(post("/api/session/login").with(freshClient()).session(session)
+                .header(CSRF_HEADER, csrf).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"login\":\"" + aLogin + "\",\"token\":\"" + aToken + "\"}"))
                 .andExpect(status().isOk());
         return session;

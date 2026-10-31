@@ -3,6 +3,7 @@ package net.cumba.corej.editor.web;
 import static net.cumba.corej.editor.web.ApiTestSupport.CSRF_HEADER;
 import static net.cumba.corej.editor.web.ApiTestSupport.body;
 import static net.cumba.corej.editor.web.ApiTestSupport.csrf;
+import static net.cumba.corej.editor.web.ApiTestSupport.freshClient;
 import static net.cumba.corej.editor.web.ApiTestSupport.json;
 import static net.cumba.corej.editor.web.ApiTestSupport.login;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -84,12 +85,12 @@ class ApiTest
         String csrf = csrf(mvc, session);
         MvcResult bad = mvc
                 .perform(json(post("/api/session/login"), session, csrf,
-                        "{\"login\":\"mw\",\"token\":\"nope\"}"))
+                        "{\"login\":\"mw\",\"token\":\"nope\"}").with(freshClient()))
                 .andExpect(status().isUnauthorized()).andReturn();
         assertEquals("FORGE_REFUSED", problem(bad));
         MvcResult blank = mvc
                 .perform(json(post("/api/session/login"), session, csrf,
-                        "{\"login\":\"\",\"token\":\"x\"}"))
+                        "{\"login\":\"\",\"token\":\"x\"}").with(freshClient()))
                 .andExpect(status().isBadRequest()).andReturn();
         assertEquals("BAD_REQUEST", problem(blank));
         MvcResult none = mvc.perform(get("/api/session").session(session))

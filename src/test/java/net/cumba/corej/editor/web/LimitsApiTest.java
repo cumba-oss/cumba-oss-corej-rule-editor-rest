@@ -3,6 +3,8 @@ package net.cumba.corej.editor.web;
 import static net.cumba.corej.editor.web.ApiTestSupport.CSRF_HEADER;
 import static net.cumba.corej.editor.web.ApiTestSupport.body;
 import static net.cumba.corej.editor.web.ApiTestSupport.csrf;
+import static net.cumba.corej.editor.web.ApiTestSupport.freshAddress;
+import static net.cumba.corej.editor.web.ApiTestSupport.freshClient;
 import static net.cumba.corej.editor.web.ApiTestSupport.json;
 import static net.cumba.corej.editor.web.ApiTestSupport.login;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -180,10 +182,12 @@ class LimitsApiTest
 
 
     @Test
-    @SuppressWarnings("PMD.AvoidUsingHardCodedIP") // a test client's address
     void loginsAreLimitedPerClient() throws Exception
     {
-        // security review L9; its own client address, so the other tests' logins do not count
+        // security review L9; its own client addresses, fresh on every run, so neither the other
+        // tests' logins nor an earlier run of this one in the same context count
+        String client = freshAddress();
+        String another = freshAddress();
         MockHttpSession s = new MockHttpSession();
         String token = csrf(mvc, s);
         for (int i = 0; i < 5; i++)
@@ -191,7 +195,7 @@ class LimitsApiTest
             MvcResult refused = mvc.perform(json(post("/api/session/login"), s, token,
                     "{\"login\":\"mw\",\"token\":\"wrong\"}").with(r ->
                     {
-                        r.setRemoteAddr("10.9.8.7");
+                        r.setRemoteAddr(client);
                         return r;
                     })).andReturn();
             assertEquals("FORGE_REFUSED", code(refused), "attempt " + i);
@@ -199,7 +203,7 @@ class LimitsApiTest
         MvcResult limited = mvc.perform(json(post("/api/session/login"), s, token,
                 "{\"login\":\"mw\",\"token\":\"" + FakeForge.WRITE_TOKEN + "\"}").with(r ->
                 {
-                    r.setRemoteAddr("10.9.8.7");
+                    r.setRemoteAddr(client);
                     return r;
                 })).andReturn();
         assertEquals(429, limited.getResponse().getStatus());
@@ -208,7 +212,7 @@ class LimitsApiTest
                 json(post("/api/session/login"), s, token, "{\"login\":\"mw\",\"token\":\"wrong\"}")
                         .with(r ->
                         {
-                            r.setRemoteAddr("10.9.8.8");
+                            r.setRemoteAddr(another);
                             return r;
                         }))
                 .andReturn();
@@ -243,25 +247,28 @@ class LimitsApiTest
         // trusted proxy the client is the right-most untrusted X-Forwarded-For hop, whatever the
         // client claims left of it or in Forwarded: for= — never a fresh bucket per request (as
         // Spring's ForwardedHeaderFilter would hand out, by making the left-most claim the peer)
+        // the real clients behind the proxy are fresh on every run (see loginsAreLimitedPerClient)
+        String client = freshAddress();
+        String other = freshAddress();
         MockHttpSession s = new MockHttpSession();
         String token = csrf(mvc, s);
         for (int i = 0; i < 5; i++)
         {
             MvcResult refused = loginVia(s, token, "192.0.2.10", "X-Forwarded-For",
-                    "203.0.113." + (i + 1) + ", 198.51.100.7");
+                    "203.0.113." + (i + 1) + ", " + client);
             assertEquals("FORGE_REFUSED", code(refused), "X-Forwarded-For attempt " + i);
         }
         MvcResult limited = loginVia(s, token, "192.0.2.10", "X-Forwarded-For",
-                "203.0.113.99, 198.51.100.7");
+                "203.0.113.99, " + client);
         assertEquals("RATE_LIMITED", code(limited), "a forged left-most hop is no new client");
         for (int i = 0; i < 5; i++)
         {
             MvcResult refused = loginVia(s, token, "192.0.2.10", "Forwarded",
-                    "for=203.0.113." + (i + 1), "X-Forwarded-For", "198.51.100.8");
+                    "for=203.0.113." + (i + 1), "X-Forwarded-For", other);
             assertEquals("FORGE_REFUSED", code(refused), "Forwarded attempt " + i);
         }
         MvcResult forwarded = loginVia(s, token, "192.0.2.10", "Forwarded", "for=203.0.113.99",
-                "X-Forwarded-For", "198.51.100.8");
+                "X-Forwarded-For", other);
         assertEquals("RATE_LIMITED", code(forwarded), "Forwarded: for= is never believed");
     }
 
@@ -272,8 +279,8 @@ class LimitsApiTest
         MockHttpSession s = new MockHttpSession();
         String before = csrf(mvc, s);
         assertEquals(120, s.getMaxInactiveInterval(), "security review L2: short until a login");
-        mvc.perform(post("/api/session/login").session(s).header(CSRF_HEADER, before)
-                .contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/session/login").with(freshClient()).session(s)
+                .header(CSRF_HEADER, before).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"login\":\"mw\",\"token\":\"" + FakeForge.WRITE_TOKEN + "\"}"))
                 .andReturn();
         assertEquals(8 * 3600, s.getMaxInactiveInterval(), "the login raises it");

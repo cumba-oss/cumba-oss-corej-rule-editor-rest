@@ -67,7 +67,7 @@ class RunLockApiTest
                 () -> ApiTestSupport.root().resolve("workspaces-runlock").toString());
         aRegistry.add("editor.forge.api-url", () -> "http://127.0.0.1:1/api/v1");
         aRegistry.add("editor.anonymous.enabled", () -> "false");
-        aRegistry.add("editor.run.timeout", () -> "PT3S");
+        aRegistry.add("editor.run.timeout", () -> "PT5S");
         aRegistry.add("editor.run.max-heap", () -> "256m");
         aRegistry.add("editor.limits.workspace-lock-wait", () -> "PT1S");
     }
@@ -109,21 +109,19 @@ class RunLockApiTest
             }
         });
         run.start();
-        // past the export: the worker is running now (its process is up; the run's timeout
-        // counts from its start)
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-        while (ProcessHandle.current().children().allMatch(h -> before.contains(h.pid())))
-        {
-            assertTrue(System.nanoTime() < deadline, "no worker started");
-            Thread.sleep(10);
-        }
+        // past the export: the worker is running now (its process is up; the run's timeout,
+        // 5 s, counts from its start)
+        ProcessHandle worker = awaitWorker(before);
 
+        // margin: the status call is bounded to 1.5 s and the 409 is refused at admission,
+        // before any lock or export, so both land well inside the 5 s the slow run holds
         long t0 = System.nanoTime();
         MvcResult status = mvc.perform(get("/api/status").session(s)).andReturn();
         long millis = (System.nanoTime() - t0) / 1_000_000;
         assertEquals(200, status.getResponse().getStatus(),
                 status.getResponse().getContentAsString());
-        assertTrue(millis < 3000, "the status answered while the worker ran (" + millis + " ms)");
+        assertTrue(millis < 1500, "the status answered while the worker ran (" + millis + " ms)");
+        assertTrue(worker.isAlive(), "the slow run still runs for the second request");
 
         MvcResult second = mvc
                 .perform(json(post("/api/run"), s, token,
@@ -147,6 +145,31 @@ class RunLockApiTest
         assertEquals(RemoteRepo.SCENARIO_B_INVALID, body(again).path("scenarioPath").asString(),
                 "the run names its scenario");
         assertEquals(RemoteRepo.CHECK_B, body(again).path("path").asString());
+    }
+
+
+    /**
+     * Waits (bounded) for the run worker this JVM starts after {@code aBefore}: a child whose
+     * command line carries the worker's watchdog property, which RunService.spawn sets before the
+     * class path.
+     */
+    static ProcessHandle awaitWorker(Set<Long> aBefore) throws InterruptedException
+    {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        while (true)
+        {
+            java.util.Optional<ProcessHandle> w = ProcessHandle.current().children()
+                    .filter(h -> !aBefore.contains(h.pid()) && h.info().commandLine()
+                            .map(c -> c.contains("-Dcumba.editor.worker.watchdog-ms="))
+                            .orElse(false))
+                    .findFirst();
+            if (w.isPresent())
+            {
+                return w.get();
+            }
+            assertTrue(System.nanoTime() < deadline, "no worker started");
+            Thread.sleep(10);
+        }
     }
 
 

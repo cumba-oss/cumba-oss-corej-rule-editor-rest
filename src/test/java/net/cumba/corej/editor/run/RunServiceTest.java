@@ -140,13 +140,16 @@ class RunServiceTest
 
 
     /**
-     * Waits (bounded) until this JVM runs a process it did not run at {@code aBefore}: the run's
-     * worker is started, so its export is done and it holds its pool slot.
+     * Waits (bounded) until this JVM runs a run worker it did not run at {@code aBefore} (a child
+     * whose command line carries the watchdog property): its export is done and it holds its pool
+     * slot.
      */
     static void awaitWorker(Set<Long> aBefore) throws InterruptedException
     {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-        while (ProcessHandle.current().children().allMatch(h -> aBefore.contains(h.pid())))
+        String marker = "-D" + RunWorker.WATCHDOG_PROPERTY + "=";
+        while (ProcessHandle.current().children().noneMatch(h -> !aBefore.contains(h.pid())
+                && h.info().commandLine().map(c -> c.contains(marker)).orElse(false)))
         {
             assertTrue(System.nanoTime() < deadline, "no worker started");
             Thread.sleep(10);

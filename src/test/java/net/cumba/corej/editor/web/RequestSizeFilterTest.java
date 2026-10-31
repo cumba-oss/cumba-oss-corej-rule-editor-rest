@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.ServletRequest;
+import jakarta.servlet.http.HttpServletResponseWrapper;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.io.UnsupportedEncodingException;
@@ -60,13 +61,26 @@ class RequestSizeFilterTest
         MockHttpServletRequest r = new MockHttpServletRequest("POST", "/api/analyse");
         r.setContent(new byte[11]);
         MockHttpServletResponse resp = new MockHttpServletResponse();
+        // the mock infers UTF-8 for any +json type by itself; a container (Tomcat) does not, so
+        // what the filter sets is recorded, not what the mock answers
+        AtomicReference<String> encoding = new AtomicReference<>();
+        HttpServletResponseWrapper recording = new HttpServletResponseWrapper(resp)
+        {
+
+            @Override
+            public void setCharacterEncoding(String aCharset)
+            {
+                encoding.set(aCharset);
+                super.setCharacterEncoding(aCharset);
+            }
+        };
         AtomicReference<ServletRequest> reached = new AtomicReference<>();
-        f.doFilter(r, resp, (req, res) -> reached.set(req));
+        f.doFilter(r, recording, (req, res) -> reached.set(req));
         assertEquals(413, resp.getStatus());
         assertTrue(resp.getContentAsString().contains("\"code\":\"TOO_LARGE\""));
         assertTrue(String.valueOf(resp.getContentType()).startsWith("application/problem+json"),
                 resp.getContentType());
-        assertEquals("UTF-8", resp.getCharacterEncoding());
+        assertEquals("UTF-8", encoding.get(), "the filter declares the body's charset itself");
         assertEquals(null, reached.get(), "the chain never saw it");
     }
 

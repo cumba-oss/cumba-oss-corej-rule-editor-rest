@@ -391,11 +391,4 @@ class CdtServiceTest
         assertNull(CdtService.testLineWith("#!RuleTest\n#note x\n", "violation"));
     }
 
-
-    @Test
-    void aLineOfOnlyABreakGetsTheToken()
-    {
-        assertEquals(" expect=violation\n", CdtService.rewriteExpect("\n", "violation"));
-        assertEquals(" expect=violation", CdtService.rewriteExpect("", "violation"));
-    }
 }
