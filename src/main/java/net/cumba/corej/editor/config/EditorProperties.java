@@ -65,12 +65,6 @@ public class EditorProperties
     }
 
 
-    public String getWorkspaceRoot()
-    {
-        return workspaceRoot;
-    }
-
-
     public void setWorkspaceRoot(String aWorkspaceRoot)
     {
         workspaceRoot = aWorkspaceRoot;
@@ -195,12 +189,6 @@ public class EditorProperties
         public void setUrl(String aUrl)
         {
             url = aUrl;
-        }
-
-
-        public @Nullable String getDefaultBranch()
-        {
-            return defaultBranch;
         }
 
 
@@ -681,13 +669,10 @@ public class EditorProperties
         }
 
 
-        /** The configured request body limit; 0 (the default) derives it. */
-        public int getMaxRequestBytes()
-        {
-            return maxRequestBytes;
-        }
-
-
+        /**
+         * The configured request body limit; 0 (the default) derives it. Read through
+         * {@link #effectiveMaxRequestBytes()}.
+         */
         public void setMaxRequestBytes(int aMaxRequestBytes)
         {
             maxRequestBytes = aMaxRequestBytes;
