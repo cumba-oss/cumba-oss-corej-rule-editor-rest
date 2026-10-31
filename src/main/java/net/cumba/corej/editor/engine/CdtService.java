@@ -482,12 +482,9 @@ public final class CdtService
     }
 
 
+    /** Whether a split line ends with its terminator (split lines are never empty). */
     private static boolean endsWithTerminator(String aLine)
     {
-        if (aLine.isEmpty())
-        {
-            return false;
-        }
         int c = aLine.charAt(aLine.length() - 1);
         // the \R class CdtParser splits on: CR, LF, VT, FF, NEL, LS, PS
         return c == 0x0D || c == 0x0A || c == 0x0B || c == 0x0C || c == 0x85 || c == 0x2028
