@@ -1,7 +1,6 @@
 package net.cumba.corej.editor.engine;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -513,12 +512,5 @@ public final class CdtService
     static EditorException headerReadOnly(String aMessage)
     {
         return new EditorException(HttpStatus.BAD_REQUEST, "CDT_HEADER_READ_ONLY", aMessage);
-    }
-
-
-    /** The attrs of a dataset or column as a mutable copy. */
-    static Map<String, String> copy(Map<String, String> aAttrs)
-    {
-        return new LinkedHashMap<>(aAttrs);
     }
 }
