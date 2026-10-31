@@ -35,13 +35,6 @@ public final class SnapshotSource implements CorpusSource
     }
 
 
-    /** The commit this snapshot reads. */
-    public ObjectId commit()
-    {
-        return commit;
-    }
-
-
     private RevTree tree() throws IOException
     {
         try (RevWalk walk = new RevWalk(repository))
