@@ -51,8 +51,9 @@ public class EngineStoreSeedSource implements StoreSeedSource
 
     /**
      * The engine seed proper, given the request, the options and the scratch directory (visible for
-     * tests, PLAN-test-seams-flb TS-12b): {@link #seed} owns the options, the scratch and the
-     * outcome, the seeder only the engine call. The production one is {@link #engineSeeder}.
+     * tests, PLAN-test-seams-flb TS-12b): {@link EngineStoreSeedSource#seed} owns the options, the
+     * scratch and the outcome, the seeder only the engine call. The production one is
+     * {@link EngineStoreSeedSource#engineSeeder}.
      */
     @FunctionalInterface
     interface Seeder
