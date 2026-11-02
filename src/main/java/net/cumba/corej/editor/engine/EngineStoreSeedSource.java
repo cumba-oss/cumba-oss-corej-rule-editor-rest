@@ -49,9 +49,20 @@ public class EngineStoreSeedSource implements StoreSeedSource
     /** {@code WebApiStoreSeeder.fetchProduct}'s failure wording. */
     private static final Pattern FETCH_FAILED = Pattern.compile(": fetching \\S+ failed \\(");
 
-    private final String repoUri;
+    /**
+     * The engine seed proper, given the request, the options and the scratch directory (visible for
+     * tests, PLAN-test-seams-flb TS-12b): {@link #seed} owns the options, the scratch and the
+     * outcome, the seeder only the engine call. The production one is {@link #engineSeeder}.
+     */
+    @FunctionalInterface
+    interface Seeder
+    {
 
-    private final @Nullable String apiBaseUrl;
+        StoreSeedReport seed(Request aRequest, StoreSeedOptions aOptions, Path aScratch)
+            throws IOException;
+    }
+
+    private final Seeder seeder;
 
     /**
      * The production source: pickles from the engine's default pickle repository, the API seed
@@ -72,8 +83,17 @@ public class EngineStoreSeedSource implements StoreSeedSource
      */
     EngineStoreSeedSource(String aRepoUri, @Nullable String aApiBaseUrl)
     {
-        repoUri = aRepoUri;
-        apiBaseUrl = aApiBaseUrl;
+        this(engineSeeder(aRepoUri, aApiBaseUrl));
+    }
+
+
+    /**
+     * @param aSeeder
+     *            the engine seed proper (visible for tests, TS-12b)
+     */
+    EngineStoreSeedSource(Seeder aSeeder)
+    {
+        seeder = aSeeder;
     }
 
 
@@ -91,26 +111,7 @@ public class EngineStoreSeedSource implements StoreSeedSource
         Path scratch = Files.createTempDirectory(dir, StoreSeeding.scratchPrefix(aStaging));
         try
         {
-            StoreSeedReport report;
-            if (aRequest.type() == SeedType.API)
-            {
-                String key = aRequest.apiKey();
-                if (key == null || key.isBlank())
-                {
-                    throw new IOException("no CDISC Library API key is configured"
-                            + " (editor.store.seed.api-key / EDITOR_STORE_SEED_API_KEY)");
-                }
-                CoreLibraryAccess access = CoreLibraryAccess.open(key, apiBaseUrl, scratch);
-                report = new WebApiStoreSeeder(access).seed(options);
-            }
-            else
-            {
-                try (HttpArchivePickleSource source = new HttpArchivePickleSource(repoUri,
-                        aRequest.tag(), HttpArchivePickleSource.DEFAULT_REPO_PATH, null, scratch))
-                {
-                    report = new PickleStoreSeeder(source).seed(options);
-                }
-            }
+            StoreSeedReport report = seeder.seed(aRequest, options, scratch);
             return outcome(report.summary(), report.productsSeeded() + report.productsCarried(),
                     report.ctPackagesFetched() + report.ctPackagesCarried(),
                     report.ctPackagesMissed(), report.warnings(), report.details(),
@@ -120,6 +121,40 @@ public class EngineStoreSeedSource implements StoreSeedSource
         {
             deleteTree(scratch);
         }
+    }
+
+
+    /**
+     * The production {@link Seeder}: the API seed (a key is required) through
+     * {@link CoreLibraryAccess#open} and {@link WebApiStoreSeeder}, else the pickle seed through an
+     * {@link HttpArchivePickleSource} and {@link PickleStoreSeeder}.
+     *
+     * @param aRepoUri
+     *            the repository the pickles come from
+     * @param aApiBaseUrl
+     *            the CDISC Library base URL; null = the client's default
+     */
+    static Seeder engineSeeder(String aRepoUri, @Nullable String aApiBaseUrl)
+    {
+        return (aRequest, aOptions, aScratch) ->
+        {
+            if (aRequest.type() == SeedType.API)
+            {
+                String key = aRequest.apiKey();
+                if (key == null || key.isBlank())
+                {
+                    throw new IOException("no CDISC Library API key is configured"
+                            + " (editor.store.seed.api-key / EDITOR_STORE_SEED_API_KEY)");
+                }
+                CoreLibraryAccess access = CoreLibraryAccess.open(key, aApiBaseUrl, aScratch);
+                return new WebApiStoreSeeder(access).seed(aOptions);
+            }
+            try (HttpArchivePickleSource source = new HttpArchivePickleSource(aRepoUri,
+                    aRequest.tag(), HttpArchivePickleSource.DEFAULT_REPO_PATH, null, aScratch))
+            {
+                return new PickleStoreSeeder(source).seed(aOptions);
+            }
+        };
     }
 
 
