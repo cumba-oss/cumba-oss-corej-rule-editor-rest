@@ -1,8 +1,11 @@
 package net.cumba.corej.editor.run;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.function.IntConsumer;
+import java.util.function.LongSupplier;
 import net.cumba.corej.editor.engine.Json;
 import org.jspecify.annotations.Nullable;
 
@@ -38,6 +41,9 @@ public final class RunWorker
     /** The system property carrying the watchdog's limit in milliseconds (absent: no limit). */
     static final String WATCHDOG_PROPERTY = "cumba.editor.worker.watchdog-ms";
 
+    /** The watchdog thread's name. */
+    static final String WATCHDOG_THREAD = "run-worker-watchdog";
+
     private static final long WATCHDOG_PERIOD_MS = 500;
 
     private RunWorker()
@@ -46,40 +52,79 @@ public final class RunWorker
 
 
     /**
-     * Runs one job: starts the watchdog, reads the {@link RunJob} JSON from stdin, executes it and
-     * writes the {@link RunReport} JSON to the original stdout (everything else printed meanwhile
-     * goes to stderr), then exits the JVM: 0 with a report, 2 when the job could not be read or the
-     * executor threw. The arguments are ignored.
+     * Runs one job through {@link #run} on the JVM's own streams, halt and clock, then exits the
+     * JVM with its code: 0 with a report, 2 when the job could not be read or the executor threw.
+     * The arguments are ignored.
      */
-    @SuppressWarnings("PMD.CloseResource") // System.out is the JVM's, never closed here
     public static void main(String[] aArgs)
     {
-        startWatchdog(Long.getLong(WATCHDOG_PROPERTY, 0L));
-        PrintStream out = System.out;
+        System.exit(run(System.in, System.out, Runtime.getRuntime()::halt, System::nanoTime));
+    }
+
+
+    /**
+     * The worker's body (visible for tests, PLAN-test-seams-flb TS-12a: {@link #main} can only be
+     * reached in a child JVM, so its rows were never covered in process): starts the watchdog,
+     * reads the {@link RunJob} JSON from {@code aIn}, executes it and writes the {@link RunReport}
+     * JSON to {@code aOut}. Everything else printed meanwhile goes to stderr: {@code System.out} is
+     * routed to {@code System.err} for the rest of the JVM's life, exactly as {@link #main} did
+     * before the seam — a caller other than {@code main} restores it.
+     *
+     * @param aIn
+     *            the job
+     * @param aOut
+     *            where the report goes (the original stdout)
+     * @param aHalt
+     *            what the watchdog calls with its exit code ({@code Runtime::halt})
+     * @param aNanoClock
+     *            the watchdog's monotonic clock in nanoseconds ({@code System::nanoTime})
+     * @return 0 with a report, {@link #EXIT_FAILED} when the job could not be read or the executor
+     *         threw (the message on stderr)
+     */
+    static int run(InputStream aIn, PrintStream aOut, IntConsumer aHalt, LongSupplier aNanoClock)
+    {
+        startWatchdog(ProcessHandle.current().parent().orElse(null),
+                Long.getLong(WATCHDOG_PROPERTY, 0L), aHalt, aNanoClock);
         // Anything the engine prints must not corrupt the report: route stdout to stderr for the
         // duration of the run and write the report through the original stream.
         System.setOut(System.err);
         try
         {
-            String job = new String(System.in.readAllBytes(), StandardCharsets.UTF_8);
+            String job = new String(aIn.readAllBytes(), StandardCharsets.UTF_8);
             RunReport report = RunExecutor.execute(Json.read(job, RunJob.class));
-            out.print(Json.write(report));
-            out.flush();
-            System.exit(0);
+            aOut.print(Json.write(report));
+            aOut.flush();
+            return 0;
         }
         catch (IOException | RuntimeException e)
         {
             System.err.println("run worker failed: " + e);
-            System.exit(EXIT_FAILED);
+            return EXIT_FAILED;
         }
     }
 
 
-    /** Starts the daemon that halts this JVM when it is orphaned or overdue. */
-    static void startWatchdog(long aLimitMillis)
+    /**
+     * Starts the daemon that halts this JVM when it is orphaned or overdue: every half second it
+     * asks {@link #verdict} and, on a non-zero code, says why on stderr and calls {@code aHalt}
+     * with the code. Visible for tests (TS-12a): the halt and the clock are injected, and the
+     * thread is returned; an injected halt that returns ends the watchdog ({@code Runtime::halt}
+     * never returns).
+     *
+     * @param aParent
+     *            the process that started this worker ({@code null}: unknown, never orphaned)
+     * @param aLimitMillis
+     *            the limit; 0 or less is none
+     * @param aHalt
+     *            called with the exit code
+     * @param aNanoClock
+     *            a monotonic clock in nanoseconds
+     * @return the started watchdog thread, a daemon named {@code run-worker-watchdog}
+     */
+    static Thread startWatchdog(@Nullable ProcessHandle aParent, long aLimitMillis,
+            IntConsumer aHalt, LongSupplier aNanoClock)
     {
-        ProcessHandle parent = ProcessHandle.current().parent().orElse(null);
-        long t0 = System.nanoTime();
+        long t0 = aNanoClock.getAsLong();
         Thread t = new Thread(() ->
         {
             while (true)
@@ -93,18 +138,21 @@ public final class RunWorker
                     Thread.currentThread().interrupt();
                     return;
                 }
-                int code = verdict(parent, (System.nanoTime() - t0) / 1_000_000, aLimitMillis);
+                int code = verdict(aParent, (aNanoClock.getAsLong() - t0) / 1_000_000,
+                        aLimitMillis);
                 if (code != 0)
                 {
                     System.err.println("run worker halted by its watchdog: "
                             + (code == EXIT_ORPHANED ? "the server that started it is gone"
                                     : "it outlived its timeout"));
-                    Runtime.getRuntime().halt(code);
+                    aHalt.accept(code);
+                    return;
                 }
             }
-        }, "run-worker-watchdog");
+        }, WATCHDOG_THREAD);
         t.setDaemon(true);
         t.start();
+        return t;
     }
 
 
