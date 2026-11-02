@@ -75,7 +75,7 @@ public final class RunWorker
      * @param aOut
      *            where the report goes (the original stdout)
      * @param aHalt
-     *            what the watchdog calls with its exit code ({@code Runtime::halt})
+     *            what the watchdog calls with its exit code ({@code Runtime.getRuntime()::halt})
      * @param aNanoClock
      *            the watchdog's monotonic clock in nanoseconds ({@code System::nanoTime})
      * @return 0 with a report, {@link #EXIT_FAILED} when the job could not be read or the executor
@@ -86,7 +86,7 @@ public final class RunWorker
         startWatchdog(ProcessHandle.current().parent().orElse(null),
                 Long.getLong(WATCHDOG_PROPERTY, 0L), aHalt, aNanoClock);
         // Anything the engine prints must not corrupt the report: route stdout to stderr for the
-        // duration of the run and write the report through the original stream.
+        // rest of the JVM's life and write the report through the original stream.
         System.setOut(System.err);
         try
         {
@@ -108,8 +108,8 @@ public final class RunWorker
      * Starts the daemon that halts this JVM when it is orphaned or overdue: every half second it
      * asks {@link #verdict} and, on a non-zero code, says why on stderr and calls {@code aHalt}
      * with the code. Visible for tests (TS-12a): the halt and the clock are injected, and the
-     * thread is returned; an injected halt that returns ends the watchdog ({@code Runtime::halt}
-     * never returns).
+     * thread is returned; an injected halt that returns ends the watchdog
+     * ({@code Runtime.getRuntime()::halt} never returns).
      *
      * @param aParent
      *            the process that started this worker ({@code null}: unknown, never orphaned)

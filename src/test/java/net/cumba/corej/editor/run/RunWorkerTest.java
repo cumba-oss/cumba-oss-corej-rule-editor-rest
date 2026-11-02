@@ -161,6 +161,39 @@ class RunWorkerTest
     }
 
 
+    /**
+     * The limit counts from the watchdog's start, not from the clock's origin (review of B7,
+     * MEDIUM-1): with a start far from zero (7 000 ms against a 1 000 ms limit) a worker 999 ms in
+     * is left alone over three periods, and one past the limit is halted exactly once. A watchdog
+     * that added the start instead of subtracting it, or scaled nanoseconds the wrong way, would
+     * halt at once.
+     */
+    @Test
+    void theWatchdogMeasuresTheLimitFromItsOwnStart() throws InterruptedException
+    {
+        AtomicLong now = new AtomicLong(7_000 * MILLIS);
+        BlockingQueue<Integer> halts = new LinkedBlockingQueue<>();
+        Captured c = captureStderr(() ->
+        {
+            Thread watchdog = RunWorker.startWatchdog(ProcessHandle.current(), 1_000, halts::add,
+                    now::get);
+            now.addAndGet(999 * MILLIS);
+            // three periods: a watchdog that miscounted the start would have halted by now
+            assertNull(halts.poll(1_500, TimeUnit.MILLISECONDS), "999 ms of 1 000: not overdue");
+            assertTrue(watchdog.isAlive(), "a worker within its limit keeps its watchdog");
+            now.addAndGet(2 * MILLIS);
+            Integer code = halts.poll(HALT_BOUND_SECONDS, TimeUnit.SECONDS);
+            watchdog.join(TimeUnit.SECONDS.toMillis(HALT_BOUND_SECONDS));
+            assertFalse(watchdog.isAlive(), "an injected halt that returns ends the watchdog");
+            return code == null ? -1 : code;
+        });
+        assertEquals(RunWorker.EXIT_OVERDUE, c.code());
+        assertEquals("run worker halted by its watchdog: it outlived its timeout",
+                c.stderr().strip());
+        assertNull(halts.peek(), "halted once");
+    }
+
+
     @Test
     void theWatchdogHaltsAWorkerWhoseServerIsGone() throws IOException, InterruptedException
     {
