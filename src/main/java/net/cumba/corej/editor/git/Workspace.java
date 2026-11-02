@@ -90,6 +90,30 @@ public final class Workspace implements AutoCloseable
     /** The transport timeout when none is configured (seconds, JGit's unit). */
     public static final int DEFAULT_GIT_TIMEOUT_SECONDS = 60;
 
+    /** {@link GitHook} operation: the clone-time creation of the default branch. */
+    static final String OP_BRANCH_CREATE = "branchCreate";
+
+    /** {@link GitHook} operation: the merge of {@link #updateFrom}. */
+    static final String OP_MERGE = "merge";
+
+    /**
+     * Called before a JGit operation that a fixture cannot make fail (visible for tests,
+     * PLAN-test-seams-flb TS-12d): a test throws from it to stand in for a failing
+     * {@link Workspace#OP_BRANCH_CREATE} or {@link Workspace#OP_MERGE}; production uses
+     * {@link Workspace#NO_HOOK}.
+     */
+    @FunctionalInterface
+    interface GitHook
+    {
+
+        void before(String aOperation) throws GitAPIException;
+    }
+
+    /** The production {@link GitHook}: does nothing. */
+    static final GitHook NO_HOOK = aOperation ->
+    {
+    };
+
     private final Path dir;
 
     private final Git git;
@@ -104,10 +128,14 @@ public final class Workspace implements AutoCloseable
 
     private final int gitTimeoutSeconds;
 
+    private final GitHook gitHook;
+
     private volatile boolean retired;
 
-    private Workspace(Path aDir, Git aGit, String aDefaultBranch, int aGitTimeoutSeconds)
+    private Workspace(Path aDir, Git aGit, String aDefaultBranch, int aGitTimeoutSeconds,
+            GitHook aGitHook)
     {
+        gitHook = aGitHook;
         dir = aDir;
         git = aGit;
         repo = aGit.getRepository();
@@ -153,9 +181,23 @@ public final class Workspace implements AutoCloseable
      * @param aGitTimeoutSeconds
      *            the timeout of every fetch and push of this workspace (security review L11)
      */
-    @SuppressWarnings("PMD.CloseResource") // owned by the returned Workspace, closed on failure
     public static Workspace create(Path aDir, String aUrl, String aDefaultBranch,
             @Nullable CredentialsProvider aCredentials, Path aHooksDir, int aGitTimeoutSeconds)
+        throws IOException
+    {
+        return create(aDir, aUrl, aDefaultBranch, aCredentials, aHooksDir, aGitTimeoutSeconds,
+                NO_HOOK);
+    }
+
+
+    /**
+     * {@link #create(Path, String, String, CredentialsProvider, Path, int)} with a {@link GitHook}
+     * (visible for tests, TS-12d), kept by the workspace for {@link #updateFrom}.
+     */
+    @SuppressWarnings("PMD.CloseResource") // owned by the returned Workspace, closed on failure
+    static Workspace create(Path aDir, String aUrl, String aDefaultBranch,
+            @Nullable CredentialsProvider aCredentials, Path aHooksDir, int aGitTimeoutSeconds,
+            GitHook aGitHook)
         throws IOException
     {
         Files.createDirectories(aDir);
@@ -175,10 +217,11 @@ public final class Workspace implements AutoCloseable
             {
                 throw new IOException("the remote has no branch '" + aDefaultBranch + "'");
             }
+            aGitHook.before(OP_BRANCH_CREATE);
             g.branchCreate().setName(aDefaultBranch).setStartPoint(ORIGIN + "/" + aDefaultBranch)
                     .setUpstreamMode(SetupUpstreamMode.TRACK).call();
             g.reset().setMode(ResetType.HARD).setRef(Constants.R_HEADS + aDefaultBranch).call();
-            Workspace ws = new Workspace(aDir, g, aDefaultBranch, aGitTimeoutSeconds);
+            Workspace ws = new Workspace(aDir, g, aDefaultBranch, aGitTimeoutSeconds, aGitHook);
             ws.touch();
             return ws;
         }
@@ -227,7 +270,7 @@ public final class Workspace implements AutoCloseable
             }
             harden(c, aHooksDir);
             c.save();
-            return new Workspace(aDir, g, def, aGitTimeoutSeconds);
+            return new Workspace(aDir, g, def, aGitTimeoutSeconds, NO_HOOK);
         }
         catch (IOException | RuntimeException e)
         {
@@ -785,6 +828,7 @@ public final class Workspace implements AutoCloseable
         MergeResult result;
         try
         {
+            gitHook.before(OP_MERGE);
             result = git.merge().include(ref).setCommit(true)
                     .setMessage("Merge " + refLabel + " into " + current).call();
         }

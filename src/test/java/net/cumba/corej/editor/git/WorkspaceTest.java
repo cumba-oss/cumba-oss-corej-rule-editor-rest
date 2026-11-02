@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
@@ -22,11 +23,13 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import net.cumba.corej.editor.corpus.CorpusLayout;
 import net.cumba.corej.editor.error.EditorException;
 import net.cumba.corej.editor.testing.RemoteRepo;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.api.errors.WrongRepositoryStateException;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.StoredConfig;
 import org.junit.jupiter.api.AfterEach;
@@ -780,6 +783,93 @@ class WorkspaceTest
         assertThrows(IOException.class,
                 () -> Workspace.create(dir, remote.url(), "nope", null, hooks));
         assertEquals(0, openFilesUnder(prefixOf(dir)));
+    }
+
+
+    /**
+     * TS-12d: a clone that fails after its fetch with a JGit failure (here the default branch's
+     * creation) closes the repository it opened, whose pack is open by then.
+     */
+    @Test
+    void aCloneWhoseBranchCreateFailsClosesItsRepository() throws IOException
+    {
+        openFilesUnder(prefixOf(tmp)); // skips here, not inside the clone, where there is no /proc
+        Path dir = tmp.resolve("ws-branch-create-fails");
+        AtomicLong openAtFailure = new AtomicLong(-1);
+        IOException e = assertThrows(IOException.class, () -> Workspace.create(dir, remote.url(),
+                RemoteRepo.DEFAULT_BRANCH, null, hooks, Workspace.DEFAULT_GIT_TIMEOUT_SECONDS, op ->
+                {
+                    if (Workspace.OP_BRANCH_CREATE.equals(op))
+                    {
+                        openAtFailure.set(openFilesQuietly(dir));
+                        throw new WrongRepositoryStateException("planted: no branch");
+                    }
+                }));
+        assertEquals("cloning " + remote.url() + " failed: planted: no branch", e.getMessage());
+        assertTrue(openAtFailure.get() > 0,
+                "precondition: the fetched pack is open at the failure");
+        assertEquals(0, openFilesUnder(prefixOf(dir)), "the repository is closed");
+    }
+
+
+    /**
+     * TS-12d: a merge that FAILS (a JGit failure, not a conflict) after it touched the working tree
+     * resets to the pre-merge HEAD, so the tree is left exactly as before the update.
+     */
+    @Test
+    void aMergeThatFailsResetsToThePreMergeHead() throws IOException, GitAPIException
+    {
+        Path dir = tmp.resolve("ws-merge-fails");
+        try (Workspace hooked = Workspace.create(dir, remote.url(), RemoteRepo.DEFAULT_BRANCH, null,
+                hooks, Workspace.DEFAULT_GIT_TIMEOUT_SECONDS, op ->
+                {
+                    if (Workspace.OP_MERGE.equals(op))
+                    {
+                        // what a merge that wrote part of the tree and then failed leaves behind
+                        writeQuietly(dir.resolve(RemoteRepo.CHECK_A), "Core: half merged\n");
+                        throw new WrongRepositoryStateException("planted: merge failed");
+                    }
+                }))
+        {
+            hooked.createBranch("feature", null);
+            String before = new String(hooked.read(RemoteRepo.CHECK_A).orElseThrow(),
+                    StandardCharsets.UTF_8);
+            ObjectId pre = hooked.head();
+            remote.commitAndPush("main", Map.of(RemoteRepo.CHECK_F, "Core: upstream\n"),
+                    "upstream");
+            EditorException e = refused("GIT_FAILED", () -> hooked.updateFrom("main", null));
+            assertEquals("merging origin/main failed: planted: merge failed", e.getMessage());
+            assertEquals(pre, hooked.head(), "reset to the pre-merge HEAD");
+            assertEquals(before, new String(hooked.read(RemoteRepo.CHECK_A).orElseThrow(),
+                    StandardCharsets.UTF_8), "the half-merged file is restored");
+            assertTrue(hooked.status().isClean(), "nothing of the failed merge is left behind");
+        }
+    }
+
+
+    private static long openFilesQuietly(Path aDir)
+    {
+        try
+        {
+            return openFilesUnder(prefixOf(aDir));
+        }
+        catch (IOException e)
+        {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+
+    private static void writeQuietly(Path aFile, String aText)
+    {
+        try
+        {
+            Files.writeString(aFile, aText);
+        }
+        catch (IOException e)
+        {
+            throw new UncheckedIOException(e);
+        }
     }
 
 
