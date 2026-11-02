@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.lang.management.ManagementFactory;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +28,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -1011,5 +1013,43 @@ class StoreSeedingTest
             assertTrue(opened < attempts / 2,
                     opened + " descriptors left open by " + attempts + " refused attempts");
         }
+    }
+
+
+    /**
+     * TS-12c: whatever the lock attempt answers short of a lock — none (another PROCESS holds it),
+     * an I/O failure or a runtime failure — the channel it was taken on is closed, and a failure
+     * reaches the caller unchanged.
+     */
+    @Test
+    void aSeedLockNotTakenClosesItsChannelOnEveryPath(@TempDir Path aDir) throws IOException
+    {
+        Path file = aDir.resolve("metadata-store.zip");
+        AtomicReference<FileChannel> seen = new AtomicReference<>();
+
+        assertTrue(StoreSeeding.SeedLock.tryAcquire(file, ch ->
+        {
+            seen.set(ch);
+            return null;
+        }).isEmpty(), "held by another process");
+        assertFalse(seen.getAndSet(null).isOpen(), "closed when another process holds the lock");
+
+        IOException io = new IOException("lock refused by the file system");
+        assertEquals(io,
+                assertThrows(IOException.class, () -> StoreSeeding.SeedLock.tryAcquire(file, ch ->
+                {
+                    seen.set(ch);
+                    throw io;
+                })));
+        assertFalse(seen.getAndSet(null).isOpen(), "closed when the attempt fails");
+
+        IllegalStateException rt = new IllegalStateException("a broken channel");
+        assertEquals(rt, assertThrows(IllegalStateException.class,
+                () -> StoreSeeding.SeedLock.tryAcquire(file, ch ->
+                {
+                    seen.set(ch);
+                    throw rt;
+                })));
+        assertFalse(seen.get().isOpen(), "closed when the attempt throws at run time");
     }
 }

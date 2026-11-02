@@ -177,6 +177,19 @@ public class StoreSeeding
             lock = aLock;
         }
 
+        /**
+         * How the lock is taken on the opened channel (visible for tests, PLAN-test-seams-flb
+         * TS-12c): {@link FileChannel#tryLock()} in production. A test makes it answer null, as
+         * when another PROCESS holds the lock, or throw, so that the channel's close on each
+         * failure is observable.
+         */
+        @FunctionalInterface
+        interface Locker
+        {
+
+            @Nullable
+            FileLock tryLock(FileChannel aChannel) throws IOException;
+        }
 
         /**
          * Takes the lock without waiting.
@@ -185,11 +198,21 @@ public class StoreSeeding
          */
         static Optional<SeedLock> tryAcquire(Path aStore) throws IOException
         {
+            return tryAcquire(aStore, FileChannel::tryLock);
+        }
+
+
+        /**
+         * {@link #tryAcquire(Path)} with the lock taken by {@code aLocker} (visible for tests,
+         * TS-12c).
+         */
+        static Optional<SeedLock> tryAcquire(Path aStore, Locker aLocker) throws IOException
+        {
             FileChannel ch = FileChannel.open(lockOf(aStore), StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE);
             try
             {
-                FileLock l = ch.tryLock();
+                FileLock l = aLocker.tryLock(ch);
                 if (l == null)
                 {
                     ch.close();
