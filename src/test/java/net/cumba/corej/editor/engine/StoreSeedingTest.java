@@ -966,6 +966,122 @@ class StoreSeedingTest
     }
 
 
+    /**
+     * Review REV-B M2: the SAME folder path is compared by its files. Recognised files that differ
+     * from the part's recorded sources re-seed — added, removed, replaced, and a folder that held
+     * none at the last seed and holds some now — while a folder in step stays (no loop), an empty
+     * folder over a part that is not seeded stays, and an unreadable folder stays.
+     */
+    @Test
+    void theSameFolderWithOtherFilesReseeds()
+    {
+        Path p = Path.of("store.zip");
+        Path folder = Path.of("codetables").toAbsolutePath();
+        StoreSeeding.Sidecar with = new StoreSeeding.Sidecar("GITHUB_PKL", "v1", "t", null, true,
+                null, folder.toString());
+        java.util.Map<String, String> dd = java.util.Map.of("DD_Codetable_Mapping_2023-06-30.xlsx",
+                "aa");
+        java.util.Map<String, String> ddAndNewer = java.util.Map.of(
+                "DD_Codetable_Mapping_2023-06-30.xlsx", "aa",
+                "DD_Codetable_Mapping_2024-01-01.xlsx", "bb");
+        java.util.Map<String, String> ddReplaced = java.util.Map
+                .of("DD_Codetable_Mapping_2023-06-30.xlsx", "cc");
+        StoreSeeding.Plan differ = new StoreSeeding.Plan(true,
+                "the codetables folder's files differ from the ones the store was seeded from");
+        StoreSeeding.Plan same = new StoreSeeding.Plan(false,
+                "the store was seeded from the configured source");
+        assertEquals(differ, decideOver(p, with, folder, CodetableState.SEEDED,
+                new StoreSeeding.FolderFiles.Read(ddAndNewer, dd)), "a file added");
+        assertEquals(differ, decideOver(p, with, folder, CodetableState.SEEDED,
+                new StoreSeeding.FolderFiles.Read(dd, ddAndNewer)), "a file removed");
+        assertEquals(differ, decideOver(p, with, folder, CodetableState.SEEDED,
+                new StoreSeeding.FolderFiles.Read(ddReplaced, dd)), "a file replaced");
+        assertEquals(differ,
+                decideOver(p, with, folder, CodetableState.NOT_SEEDED,
+                        new StoreSeeding.FolderFiles.Read(dd, java.util.Map.of())),
+                "files in a folder that held none at the last seed");
+        assertEquals(same, decideOver(p, with, folder, CodetableState.SEEDED,
+                new StoreSeeding.FolderFiles.Read(dd, dd)), "in step: no loop");
+        assertEquals(same,
+                decideOver(p, with, folder, CodetableState.NOT_SEEDED,
+                        new StoreSeeding.FolderFiles.Read(java.util.Map.of(), java.util.Map.of())),
+                "still no recognised file: no loop");
+        assertEquals(same,
+                decideOver(p, with, folder, CodetableState.SEEDED,
+                        new StoreSeeding.FolderFiles.Unreadable("two files of DD@2023-06-30")),
+                "an unreadable folder would fail the seed the same way");
+    }
+
+
+    private static StoreSeeding.Plan decideOver(Path aStore, StoreSeeding.Sidecar aSidecar,
+            Path aFolder, CodetableState aState, StoreSeeding.FolderFiles aFiles)
+    {
+        return StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", aStore, EngineStore.Condition.OPEN,
+                Optional.of(aSidecar), aFolder, aState, aFiles);
+    }
+
+
+    /**
+     * Review REV-B M2 end to end: a seed source that reads the folder like the real seed records
+     * its files; the next start over the same folder does not seed, an added file re-seeds once,
+     * and a removed one re-seeds once more.
+     */
+    @Test
+    void anAddedOrRemovedFileInTheSameFolderReseedsOnce(@TempDir Path aDir) throws Exception
+    {
+        Path file = aDir.resolve("metadata-store.zip");
+        Path folder = Files.createDirectories(aDir.resolve("codetables"));
+        net.cumba.cdisc.metadata.store.seed.codetable.CodetableWorkbooks.ddShaped()
+                .write(folder.resolve("DD_Codetable_Mapping_2023-06-30.xlsx"));
+        EditorProperties p = props(SeedType.GITHUB_PKL, "v0.17.1");
+        p.getStore().getSeed().setCodetablesDir(folder.toString());
+        FakeSource source = new FakeSource()
+        {
+
+            @Override
+            void write(Request aRequest, Path aStaging) throws IOException
+            {
+                TestStore.writeWithCodetables(aStaging,
+                        net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader
+                                .read(aRequest.codetablesDir()).codetables());
+            }
+        };
+        startOnce(file, p, source);
+        assertEquals(1, source.calls.get());
+        startOnce(file, p, source);
+        assertEquals(1, source.calls.get(), "the same files: no second seed");
+
+        Path added = folder.resolve("DD_Codetable_Mapping_2024-01-01.xlsx");
+        net.cumba.cdisc.metadata.store.seed.codetable.CodetableWorkbooks.ddShaped().write(added);
+        startOnce(file, p, source);
+        assertEquals(2, source.calls.get(), "an added file re-seeds");
+        startOnce(file, p, source);
+        assertEquals(2, source.calls.get(), "and only once");
+
+        Files.delete(added);
+        startOnce(file, p, source);
+        assertEquals(3, source.calls.get(), "a removed file re-seeds");
+        startOnce(file, p, source);
+        assertEquals(3, source.calls.get());
+    }
+
+
+    private static void startOnce(Path aFile, EditorProperties aProps, StoreSeedSource aSource)
+        throws Exception
+    {
+        try (EngineStore store = new EngineStore(aFile))
+        {
+            Optional<CompletableFuture<Void>> run = new StoreSeeding(store, aProps, aSource)
+                    .start();
+            if (run.isPresent())
+            {
+                await(run);
+                assertTrue(store.available(), store.unavailableReason());
+            }
+        }
+    }
+
+
     @Test
     void theScratchPrefixIsTheStoresName()
     {

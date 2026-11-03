@@ -12,13 +12,17 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.StoredCodetables;
+import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.config.EditorProperties.SeedType;
 import org.jspecify.annotations.Nullable;
@@ -40,7 +44,9 @@ import tools.jackson.databind.json.JsonMapper;
  * <b>When</b> ({@link #decide}): the store file is absent, or refused for an OLDER format (with or
  * without a seed record); or this instance seeded it (the {@linkplain Sidecar sidecar} beside it
  * says so) from another type or tag than the configured one, or its last seed was INCOMPLETE (a
- * fetch failed) or never recorded (PENDING: the process died between the move and the record). A
+ * fetch failed) or never recorded (PENDING: the process died between the move and the record), or
+ * the configured codetables folder is another one, or the same one whose recognised files (name and
+ * SHA-256) differ from the ones the store's codetables part was read from (review REV-B M2). A
  * store written by a NEWER build is never replaced; a store of the current format without a sidecar
  * (mounted by hand) or one that is unreadable (a directory included) is left alone.
  * </p>
@@ -173,6 +179,93 @@ public class StoreSeeding
         static Plan seed(String aWhy)
         {
             return new Plan(true, aWhy);
+        }
+    }
+
+
+    /**
+     * The configured codetables folder against the open store's part (review REV-B M2): the
+     * folder's recognised files and the files the part was seeded from, each file name to
+     * lower-case SHA-256 hex — or why the folder could not be read, or {@link NotCompared} when
+     * there is nothing to compare (no folder, no open store).
+     */
+    sealed interface FolderFiles
+    {
+
+        /** Nothing compared. */
+        record NotCompared() implements FolderFiles
+        {
+        }
+
+
+        /**
+         * The folder was read.
+         *
+         * @param folder
+         *            the folder's recognised files
+         * @param seededFrom
+         *            the files the store's part was seeded from (empty without a part)
+         */
+        record Read(Map<String, String> folder,
+                Map<String, String> seededFrom) implements FolderFiles
+        {
+
+            /** Immutable copies. */
+            public Read
+            {
+                folder = Map.copyOf(folder);
+                seededFrom = Map.copyOf(seededFrom);
+            }
+
+
+            boolean differ()
+            {
+                return !folder.equals(seededFrom);
+            }
+        }
+
+
+        /**
+         * The folder could not be read (a seed from it would fail the same way).
+         *
+         * @param why
+         *            the reader's message
+         */
+        record Unreadable(String why) implements FolderFiles
+        {
+        }
+
+        /** Nothing compared. */
+        FolderFiles NOT_COMPARED = new NotCompared();
+
+        /**
+         * Reads {@code aFolder} with the store's own {@link CodetableFolderReader} (the same
+         * recognition a seed records: name pattern, known ids, one file per edition) and pairs it
+         * with the part's recorded sources.
+         */
+        static FolderFiles of(Path aFolder, StoredCodetables aPart)
+        {
+            try
+            {
+                return new Read(sourcesOf(CodetableFolderReader.read(aFolder).codetables()),
+                        sourcesOf(aPart));
+            }
+            catch (IOException | RuntimeException e)
+            {
+                return new Unreadable(String.valueOf(e.getMessage()));
+            }
+        }
+
+
+        /** The files a part was seeded from (file name to SHA-256); empty without a part. */
+        static Map<String, String> sourcesOf(StoredCodetables aPart)
+        {
+            Map<String, String> files = new TreeMap<>();
+            if (aPart instanceof StoredCodetables.Seeded seeded)
+            {
+                seeded.sources().forEach(src -> files.put(src.file(), src.sha256()));
+            }
+            return files;
         }
     }
 
@@ -323,9 +416,20 @@ public class StoreSeeding
                         + scrub(String.valueOf(e.getMessage()), target);
             }
         }
-        Plan plan = decide(config.getType(), config.getPklTag(), target, store.condition(),
-                target == null ? Optional.empty() : readSidecar(target), codetablesDir(),
-                store.codetables().state());
+        Path folder = codetablesDir();
+        EngineStore.Condition condition = store.condition();
+        StoredCodetables part = store.codetables();
+        FolderFiles folderFiles = folder != null && condition == EngineStore.Condition.OPEN
+                ? FolderFiles.of(folder, part)
+                : FolderFiles.NOT_COMPARED;
+        if (folderFiles instanceof FolderFiles.Unreadable unreadable)
+        {
+            LOG.warn("editor.store.seed.codetables-dir cannot be read ({}); its files are not"
+                    + " compared with the store's codetables", unreadable.why());
+        }
+        Plan plan = decide(config.getType(), config.getPklTag(), target, condition,
+                target == null ? Optional.empty() : readSidecar(target), folder, part.state(),
+                folderFiles);
         LOG.info("metadata store seeding ({}, {}): {}", config.getType(), label(), plan.why());
         if (!plan.seed() || target == null)
         {
@@ -434,6 +538,27 @@ public class StoreSeeding
             EngineStore.Condition aCondition, Optional<Sidecar> aSidecar,
             @Nullable Path aCodetablesDir, CodetableState aCodetables)
     {
+        return decide(aType, aTag, aTarget, aCondition, aSidecar, aCodetablesDir, aCodetables,
+                FolderFiles.NOT_COMPARED);
+    }
+
+
+    /**
+     * The start-up decision with the configured folder's files compared against the part's recorded
+     * sources (review REV-B M2): the SAME folder path whose recognised files (name and SHA-256)
+     * differ from the ones the store was seeded from re-seeds — added, removed or replaced files,
+     * and a folder that held none at the last seed and holds some now. A folder in step with the
+     * part stays (a seed records exactly what it read, so the next start compares equal: no loop),
+     * and so does a folder that cannot be read (a seed from it would fail the same way).
+     *
+     * @param aFolderFiles
+     *            the folder against the part ({@link FolderFiles#of});
+     *            {@link FolderFiles#NOT_COMPARED} when not read
+     */
+    static Plan decide(SeedType aType, @Nullable String aTag, @Nullable Path aTarget,
+            EngineStore.Condition aCondition, Optional<Sidecar> aSidecar,
+            @Nullable Path aCodetablesDir, CodetableState aCodetables, FolderFiles aFolderFiles)
+    {
         if (aType == SeedType.NONE)
         {
             return Plan.skip("seeding is off (NONE)");
@@ -450,7 +575,8 @@ public class StoreSeeding
                 .skip("the store was written by a newer build and is never replaced automatically");
         case UNREADABLE -> Plan.skip("the store is unreadable; left alone (replace it by hand"
                 + " or delete it to have it seeded)");
-        case OPEN -> aSidecar.map(s -> decideOpen(s, aType, aTag, aCodetablesDir, aCodetables))
+        case OPEN -> aSidecar
+                .map(s -> decideOpen(s, aType, aTag, aCodetablesDir, aCodetables, aFolderFiles))
                 .orElseGet(() -> Plan
                         .skip("the store has no seed record (mounted by hand); left alone"));
         case NOT_CONFIGURED, SEEDING, SEED_FAILED -> Plan
@@ -460,7 +586,7 @@ public class StoreSeeding
 
 
     private static Plan decideOpen(Sidecar aSidecar, SeedType aType, @Nullable String aTag,
-            @Nullable Path aCodetablesDir, CodetableState aCodetables)
+            @Nullable Path aCodetablesDir, CodetableState aCodetables, FolderFiles aFolderFiles)
     {
         if (aSidecar.isPending())
         {
@@ -488,6 +614,11 @@ public class StoreSeeding
         if (folder != null && aCodetables == CodetableState.OUTDATED)
         {
             return Plan.seed("the store's codetables were read by an older reader revision");
+        }
+        if (folder != null && aFolderFiles instanceof FolderFiles.Read read && read.differ())
+        {
+            return Plan.seed("the codetables folder's files differ from the ones the store was"
+                    + " seeded from");
         }
         return Plan.skip("the store was seeded from the configured source");
     }

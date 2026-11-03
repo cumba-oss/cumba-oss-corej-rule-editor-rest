@@ -158,7 +158,10 @@ editor:
       # seed; blank = the seeded store holds none (codetable rules SKIP with "re-seed"). The
       # folder is part of the seed's source (recorded in <store>.seed.json): naming another one,
       # or removing it, re-seeds at the next start, and so does a store whose codetables an
-      # older reader wrote. Keep earlier codetable editions in the folder: only editions dated
+      # older reader wrote. The SAME path is compared by its files: when the folder's recognised
+      # files (name and SHA-256) differ from the ones the store's codetables were read from - a
+      # file added, removed or replaced - the next start re-seeds as well; a folder in step with
+      # the store stays. Keep earlier codetable editions in the folder: only editions dated
       # on or before the bound CT apply. /api/info reports engine.storeCodetables (SEEDED,
       # NOT_SEEDED, OUTDATED, UNKNOWN) and engine.storeCodetableEditions.
       # EDITOR_STORE_SEED_CODETABLES_DIR.
