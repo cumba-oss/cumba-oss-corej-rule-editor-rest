@@ -1180,6 +1180,11 @@
                 <artifactId>cumba-oss-datatable-provider-cdt</artifactId>
                 <version>${dependency.cumba-oss-datatable.version}</version>
             </dependency>
+            <dependency>
+                <groupId>net.cumba</groupId>
+                <artifactId>cumba-oss-cdisc-metadata-store</artifactId>
+                <version>${dependency.cumba-oss-datatable.version}</version>
+            </dependency>
 
             <!-- Test framework BOM: aligns every JUnit artifact at one version. -->
             <dependency>
@@ -1256,6 +1261,10 @@
         <dependency>
             <groupId>net.cumba</groupId>
             <artifactId>cumba-oss-datatable-provider-cdt</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>net.cumba</groupId>
+            <artifactId>cumba-oss-cdisc-metadata-store</artifactId>
         </dependency>
         <!-- compile scope, overriding the managed `provided`: Spring Framework 7
              reads JSpecify annotations REFLECTIVELY at runtime

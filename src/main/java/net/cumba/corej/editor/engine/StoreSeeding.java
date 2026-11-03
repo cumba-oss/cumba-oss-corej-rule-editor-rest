@@ -17,7 +17,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
-import net.cumba.corej.core.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.config.EditorProperties.SeedType;
 import org.jspecify.annotations.Nullable;

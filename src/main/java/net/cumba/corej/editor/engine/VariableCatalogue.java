@@ -10,15 +10,16 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.SequencedSet;
 import java.util.Set;
+import net.cumba.cdisc.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.StoredClass;
+import net.cumba.cdisc.metadata.store.StoredDataStructure;
+import net.cumba.cdisc.metadata.store.StoredDataset;
+import net.cumba.cdisc.metadata.store.StoredProduct;
+import net.cumba.cdisc.metadata.store.StoredVariable;
+import net.cumba.cdisc.metadata.store.StoredVariableSet;
+import net.cumba.cdisc.metadata.store.standards.StoreCatalogue;
 import net.cumba.corej.authoring.RuleInsight.ScopeEntry;
 import net.cumba.corej.authoring.RuleInsight.ScopeUniverse;
-import net.cumba.corej.core.metadata.store.MetadataStore;
-import net.cumba.corej.core.metadata.store.StoredClass;
-import net.cumba.corej.core.metadata.store.StoredDataStructure;
-import net.cumba.corej.core.metadata.store.StoredDataset;
-import net.cumba.corej.core.metadata.store.StoredProduct;
-import net.cumba.corej.core.metadata.store.StoredVariable;
-import net.cumba.corej.core.metadata.store.StoredVariableSet;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -117,7 +118,9 @@ final class VariableCatalogue
     private static void collect(MetadataStore aStore, StoredProduct aProduct, Set<String> aAdmitted,
             Map<String, Entry> aEntries)
     {
-        StoredProduct model = modelOf(aStore, aProduct);
+        // the store's one IG -> model link (the rule run's): /mdr/adam/adam-2-1 and /mdr/sdtm/2-0
+        // alike; a href that is no /mdr/<std>/<ver> path names no model
+        StoredProduct model = new StoreCatalogue(aStore).modelOf(aProduct).orElse(null);
         Map<String, StoredDataset> datasets = new LinkedHashMap<>();
         Map<String, StoredClass> owners = new LinkedHashMap<>();
         for (StoredDataset ds : aProduct.datasets())
@@ -218,19 +221,6 @@ final class VariableCatalogue
             }
         }
         return null;
-    }
-
-
-    /** {@code modelHref} {@code /mdr/sdtm/2-0} is the store key {@code models/sdtm/2-0}. */
-    private static @Nullable StoredProduct modelOf(MetadataStore aStore, StoredProduct aProduct)
-    {
-        String href = aProduct.modelHref();
-        if (href == null || href.isBlank())
-        {
-            return null;
-        }
-        String key = href.startsWith("/mdr/") ? "models/" + href.substring("/mdr/".length()) : href;
-        return aStore.product(key).orElse(null);
     }
 
 

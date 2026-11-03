@@ -5,18 +5,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import net.cumba.cdisc.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.Presence;
+import net.cumba.cdisc.metadata.store.StoreManifest;
+import net.cumba.cdisc.metadata.store.StoredClass;
+import net.cumba.cdisc.metadata.store.StoredCtPackage;
+import net.cumba.cdisc.metadata.store.StoredDataStructure;
+import net.cumba.cdisc.metadata.store.StoredDataset;
+import net.cumba.cdisc.metadata.store.StoredProduct;
+import net.cumba.cdisc.metadata.store.StoredVariable;
+import net.cumba.cdisc.metadata.store.StoredVariableSet;
 import net.cumba.corej.authoring.RuleInsight.ScopeEntry;
 import net.cumba.corej.authoring.RuleInsight.ScopeUniverse;
-import net.cumba.corej.core.metadata.store.MetadataStore;
-import net.cumba.corej.core.metadata.store.Presence;
-import net.cumba.corej.core.metadata.store.StoreManifest;
-import net.cumba.corej.core.metadata.store.StoredClass;
-import net.cumba.corej.core.metadata.store.StoredCtPackage;
-import net.cumba.corej.core.metadata.store.StoredDataStructure;
-import net.cumba.corej.core.metadata.store.StoredDataset;
-import net.cumba.corej.core.metadata.store.StoredProduct;
-import net.cumba.corej.core.metadata.store.StoredVariable;
-import net.cumba.corej.core.metadata.store.StoredVariableSet;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -35,6 +35,8 @@ class VariableCatalogueTest
     static final String ADAM = "standards/adam/1-0";
 
     static final String DIRECT = "standards/direct/1-0";
+
+    static final String SPELLED = "standards/spelled/1-0";
 
     /** A store answering {@link #product} from a map; nothing else is asked of it. */
     record MapStore(Map<String, StoredProduct> products) implements MetadataStore
@@ -151,11 +153,16 @@ class VariableCatalogueTest
         StoredProduct adam = product(ADAM, null, List.of(), List.of(),
                 List.of(structure(null, var("NOPE", "Nameless Structure", "Char")),
                         structure("ADSL", var("TRTP", "Planned Treatment", "Char"))));
-        // a model reference that already is a store key
+        // a model reference that is a bare store key, no /mdr/ path: no store holds one
         StoredProduct direct = product(DIRECT, MODEL,
                 List.of(cls("Events", List.of(), dataset("CM", null, var("CMTRT", "CM", "Char")))),
                 List.of(), List.of());
-        return new MapStore(Map.of(IG, ig, MODEL, model, ADAM, adam, DIRECT, direct));
+        // the version spelled with its standard, as every ADaM IG's link is (/mdr/adam/adam-2-1)
+        StoredProduct spelled = product(SPELLED, "/mdr/model/model-1-0",
+                List.of(cls("Events", List.of(), dataset("CM", null, var("CMTRT", "CM", "Char")))),
+                List.of(), List.of());
+        return new MapStore(
+                Map.of(IG, ig, MODEL, model, ADAM, adam, DIRECT, direct, SPELLED, spelled));
     }
 
 
@@ -208,12 +215,22 @@ class VariableCatalogueTest
 
 
     @Test
-    void aModelReferenceThatIsAStoreKeyIsReadAsIs()
+    void aModelVersionSpelledWithItsStandardReadsTheModel()
     {
-        ScopeUniverse universe = new ScopeUniverse(List.of(in(DIRECT, "CM")), List.of(), List.of());
-        assertEquals(List.of(variable("CMTRT", "CM", "Char", "CM", DIRECT, false, List.of()),
+        ScopeUniverse universe = new ScopeUniverse(List.of(in(SPELLED, "CM")), List.of(),
+                List.of());
+        assertEquals(List.of(variable("CMTRT", "CM", "Char", "CM", SPELLED, false, List.of()),
                 variable("--TERM", "Reported Term (model)", "Char", "Events", MODEL, true,
                         List.of())),
+                VariableCatalogue.build(store(), universe));
+    }
+
+
+    @Test
+    void aModelReferenceThatIsABareStoreKeyNamesNoModel()
+    {
+        ScopeUniverse universe = new ScopeUniverse(List.of(in(DIRECT, "CM")), List.of(), List.of());
+        assertEquals(List.of(variable("CMTRT", "CM", "Char", "CM", DIRECT, false, List.of())),
                 VariableCatalogue.build(store(), universe));
     }
 }

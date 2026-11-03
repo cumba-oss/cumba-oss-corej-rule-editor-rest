@@ -9,12 +9,12 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
-import net.cumba.corej.core.CoreLibraryAccess;
-import net.cumba.corej.core.metadata.pickle.HttpArchivePickleSource;
-import net.cumba.corej.core.metadata.store.seed.PickleStoreSeeder;
-import net.cumba.corej.core.metadata.store.seed.StoreSeedOptions;
-import net.cumba.corej.core.metadata.store.seed.StoreSeedReport;
-import net.cumba.corej.core.metadata.store.seed.WebApiStoreSeeder;
+import net.cumba.cdisc.metadata.store.pickle.HttpArchivePickleSource;
+import net.cumba.cdisc.metadata.store.seed.CdiscLibraryAccess;
+import net.cumba.cdisc.metadata.store.seed.PickleStoreSeeder;
+import net.cumba.cdisc.metadata.store.seed.StoreSeedOptions;
+import net.cumba.cdisc.metadata.store.seed.StoreSeedReport;
+import net.cumba.cdisc.metadata.store.seed.WebApiStoreSeeder;
 import net.cumba.corej.editor.config.EditorProperties.SeedType;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,7 +29,7 @@ import org.springframework.stereotype.Component;
  * <li>{@code GITHUB_PKL}: {@link PickleStoreSeeder} over an {@link HttpArchivePickleSource} of
  * {@link HttpArchivePickleSource#DEFAULT_REPO_URI} at the configured tag, pickles under
  * {@link HttpArchivePickleSource#DEFAULT_REPO_PATH} — no key needed.</li>
- * <li>{@code API}: {@link WebApiStoreSeeder} over {@link CoreLibraryAccess#open} with OUR key,
+ * <li>{@code API}: {@link WebApiStoreSeeder} over {@link CdiscLibraryAccess#open} with OUR key,
  * passed programmatically (never through {@code CDISC_API_KEY}, never into the process
  * environment).</li>
  * </ul>
@@ -127,8 +127,8 @@ public class EngineStoreSeedSource implements StoreSeedSource
 
     /**
      * The production {@link Seeder}: the API seed (a key is required) through
-     * {@link CoreLibraryAccess#open} and {@link WebApiStoreSeeder}, else the pickle seed through an
-     * {@link HttpArchivePickleSource} and {@link PickleStoreSeeder}.
+     * {@link CdiscLibraryAccess#open} and {@link WebApiStoreSeeder}, else the pickle seed through
+     * an {@link HttpArchivePickleSource} and {@link PickleStoreSeeder}.
      *
      * @param aRepoUri
      *            the repository the pickles come from
@@ -147,7 +147,7 @@ public class EngineStoreSeedSource implements StoreSeedSource
                     throw new IOException("no CDISC Library API key is configured"
                             + " (editor.store.seed.api-key / EDITOR_STORE_SEED_API_KEY)");
                 }
-                CoreLibraryAccess access = CoreLibraryAccess.open(key, aApiBaseUrl, aScratch);
+                CdiscLibraryAccess access = CdiscLibraryAccess.open(key, aApiBaseUrl, aScratch);
                 return new WebApiStoreSeeder(access).seed(aOptions);
             }
             try (HttpArchivePickleSource source = new HttpArchivePickleSource(aRepoUri,
