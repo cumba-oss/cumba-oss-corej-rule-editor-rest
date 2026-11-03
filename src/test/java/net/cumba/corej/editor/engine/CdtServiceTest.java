@@ -345,6 +345,36 @@ class CdtServiceTest
     }
 
 
+    /**
+     * FOLD-CORE's {@code #expect-skip-reason} is valid only with {@code expect=skipped}: taking a
+     * skipped scenario's actual (a violation) as expected must drop the pin with the verdict, or
+     * the engine's parser refuses the rewritten text.
+     */
+    @Test
+    void rewritingASkippedScenarioDropsItsSkipReasonPin()
+    {
+        String skipped = """
+                #!RuleTest
+                #test X expect=skipped domain=AE
+                #expect-skip-reason "not in Scope.Domains.Include"
+                dataset AE
+                col A type=Char
+                ---
+                x
+                ---
+                """;
+        assertNotNull(net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt.parse(skipped,
+                "skipped.cdt", null), "the pinned skip parses as written");
+        String out = CdtService.withExpectations(skipped,
+                List.of("#expectViolationCount 1", "#expectViolationAt row=1 A=x"), "violation");
+        assertFalse(out.contains("#expect-skip-reason"), out);
+        assertTrue(out.startsWith("#!RuleTest\n#test X expect=violation domain=AE\n"), out);
+        assertNotNull(
+                net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt.parse(out, "rewritten.cdt", null),
+                "the rewritten text parses");
+    }
+
+
     @Test
     void takingActualAsExpectedRewritesTheVerdictOnTheTestLine()
     {

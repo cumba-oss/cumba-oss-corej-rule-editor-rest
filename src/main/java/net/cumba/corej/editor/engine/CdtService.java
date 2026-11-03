@@ -50,10 +50,10 @@ public final class CdtService
     /**
      * Directives only one verdict admits: rewriting {@code expect=} away from it must drop them, or
      * the parser refuses the result ({@code #expect-execution-error} needs {@code executionError},
-     * {@code #expect-abort} needs {@code skipped}).
+     * {@code #expect-abort} and {@code #expect-skip-reason} need {@code skipped}).
      */
     private static final Pattern VERDICT_BOUND_LINE = Pattern
-            .compile("^#(expect-execution-error|expect-abort)(\\s|$)");
+            .compile("^#(expect-execution-error|expect-abort|expect-skip-reason)(\\s|$)");
 
     /** The verdicts "take actual as expected" may set (REST review #2). */
     static final List<String> PROPOSABLE_VERDICTS = List.of("violation", "noViolation");
@@ -327,8 +327,8 @@ public final class CdtService
      * line's {@code expect=} set to it (REST review #2: the proposal of a run that fired on a
      * {@code noViolation} scenario is {@code violation}, of one that fired nothing on a
      * {@code violation} scenario {@code noViolation} with no expectation lines). A directive only
-     * the old verdict admits ({@code #expect-execution-error}, {@code #expect-abort}) goes with it,
-     * so the result is a text the parser accepts.
+     * the old verdict admits ({@code #expect-execution-error}, {@code #expect-abort},
+     * {@code #expect-skip-reason}) goes with it, so the result is a text the parser accepts.
      *
      * @param aExpect
      *            {@code violation}, {@code noViolation}, or {@code null} to leave the verdict
