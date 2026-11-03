@@ -12,11 +12,9 @@ import java.util.SequencedSet;
 import java.util.Set;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.StoredClass;
-import net.cumba.cdisc.metadata.store.StoredDataStructure;
-import net.cumba.cdisc.metadata.store.StoredDataset;
 import net.cumba.cdisc.metadata.store.StoredProduct;
 import net.cumba.cdisc.metadata.store.StoredVariable;
-import net.cumba.cdisc.metadata.store.StoredVariableSet;
+import net.cumba.cdisc.metadata.store.standards.CatalogueDataset;
 import net.cumba.cdisc.metadata.store.standards.StoreCatalogue;
 import net.cumba.corej.authoring.RuleInsight.ScopeEntry;
 import net.cumba.corej.authoring.RuleInsight.ScopeUniverse;
@@ -118,109 +116,41 @@ final class VariableCatalogue
     private static void collect(MetadataStore aStore, StoredProduct aProduct, Set<String> aAdmitted,
             Map<String, Entry> aEntries)
     {
-        // the store's one IG -> model link (the rule run's): /mdr/adam/adam-2-1 and /mdr/sdtm/2-0
-        // alike; a href that is no /mdr/<std>/<ver> path names no model
-        StoredProduct model = new StoreCatalogue(aStore).modelOf(aProduct).orElse(null);
-        Map<String, StoredDataset> datasets = new LinkedHashMap<>();
-        Map<String, StoredClass> owners = new LinkedHashMap<>();
-        for (StoredDataset ds : aProduct.datasets())
+        // the store serves the datasets an IG files, each with its stored records (the class that
+        // files it, the store's one IG -> model link, the data structure it names; an ADaM IG's
+        // structures when it files no dataset); this class only lists their details
+        for (CatalogueDataset d : new StoreCatalogue(aStore).datasets(aProduct))
         {
-            if (ds.name() != null && !ds.name().isBlank())
-            {
-                datasets.putIfAbsent(ds.name(), ds);
-            }
-        }
-        for (StoredClass c : aProduct.classes())
-        {
-            for (StoredDataset ds : c.datasets())
-            {
-                if (ds.name() != null && !ds.name().isBlank())
-                {
-                    datasets.putIfAbsent(ds.name(), ds);
-                    owners.putIfAbsent(ds.name(), c);
-                }
-            }
-        }
-        for (Map.Entry<String, StoredDataset> d : datasets.entrySet())
-        {
-            if (!aAdmitted.contains(d.getKey()))
+            if (!aAdmitted.contains(d.name()))
             {
                 continue;
             }
-            StoredDataset ds = d.getValue();
-            for (StoredVariable v : ds.variables())
+            for (StoredVariable v : d.variables())
             {
-                add(aEntries, v, false, d.getKey(), aProduct.key());
+                add(aEntries, v, false, d.name(), d.productKey());
             }
-            StoredClass owner = owners.get(d.getKey());
+            StoredClass owner = d.owner();
             if (owner != null)
             {
-                String className = owner.name() == null ? d.getKey() : owner.name();
-                for (StoredVariable v : owner.classVariables())
+                String className = owner.name() == null ? d.name() : owner.name();
+                for (StoredVariable v : d.classVariables())
                 {
-                    add(aEntries, v, true, className, aProduct.key());
+                    add(aEntries, v, true, className, d.productKey());
                 }
-                if (model != null && owner.name() != null)
+                StoredProduct model = d.model();
+                if (model != null)
                 {
-                    for (StoredClass mc : model.classes())
+                    for (StoredVariable v : d.modelClassVariables())
                     {
-                        if (owner.name().equalsIgnoreCase(mc.name()))
-                        {
-                            for (StoredVariable v : mc.classVariables())
-                            {
-                                add(aEntries, v, true, className, model.key());
-                            }
-                        }
+                        add(aEntries, v, true, className, model.key());
                     }
                 }
             }
-            StoredDataStructure structure = structureOf(aProduct, ds.datasetStructure());
-            if (structure != null)
+            for (StoredVariable v : d.structureVariables())
             {
-                addStructure(aEntries, structure, d.getKey(), aProduct.key());
+                add(aEntries, v, false, d.name(), d.productKey());
             }
         }
-        if (datasets.isEmpty())
-        {
-            for (StoredDataStructure s : aProduct.dataStructures())
-            {
-                if (s.name() != null && aAdmitted.contains(s.name()))
-                {
-                    addStructure(aEntries, s, s.name(), aProduct.key());
-                }
-            }
-        }
-    }
-
-
-    private static void addStructure(Map<String, Entry> aEntries, StoredDataStructure aStructure,
-            String aDataset, String aProduct)
-    {
-        for (StoredVariableSet set : aStructure.variableSets())
-        {
-            for (StoredVariable v : set.variables())
-            {
-                add(aEntries, v, false, aDataset, aProduct);
-            }
-        }
-    }
-
-
-    private static @Nullable StoredDataStructure structureOf(StoredProduct aProduct,
-            @Nullable String aName)
-    {
-        if (aName == null)
-        {
-            return null;
-        }
-        for (StoredDataStructure s : aProduct.dataStructures())
-        {
-            if (aName.equalsIgnoreCase(s.name()))
-            {
-                return s;
-            }
-        }
-        return null;
     }
 
 
