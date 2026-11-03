@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.config.EditorProperties.SeedType;
 import net.cumba.corej.editor.testing.TestStore;
@@ -878,6 +879,90 @@ class StoreSeedingTest
                         "the store was seeded from API, the configured source differs"),
                 StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
                         Optional.of(api)));
+    }
+
+
+    /**
+     * G-350: the codetables folder is part of the seed's source. Another folder (or none, either
+     * way) re-seeds; so does a configured folder whose part an OLDER reader wrote. A part still
+     * NOT_SEEDED after a seed of the same folder is left alone (re-reading it would yield the
+     * same).
+     */
+    @Test
+    void theCodetablesFolderIsPartOfTheSeedSource()
+    {
+        Path p = Path.of("store.zip");
+        Path folder = Path.of("codetables").toAbsolutePath();
+        StoreSeeding.Sidecar without = new StoreSeeding.Sidecar("GITHUB_PKL", "v1", "t", null);
+        StoreSeeding.Sidecar with = new StoreSeeding.Sidecar("GITHUB_PKL", "v1", "t", null, true,
+                null, folder.toString());
+        StoreSeeding.Sidecar other = new StoreSeeding.Sidecar("GITHUB_PKL", "v1", "t", null, true,
+                null, folder.resolveSibling("older-codetables").toString());
+        assertEquals(
+                new StoreSeeding.Plan(true,
+                        "a codetables folder is configured, the store was seeded without one"),
+                StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
+                        Optional.of(without), folder, CodetableState.NOT_SEEDED));
+        assertEquals(
+                new StoreSeeding.Plan(true,
+                        "the store was seeded with a codetables folder, none is configured now"),
+                StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
+                        Optional.of(with), null, CodetableState.SEEDED));
+        assertEquals(
+                new StoreSeeding.Plan(true, "the store was seeded from another codetables folder"),
+                StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
+                        Optional.of(other), folder, CodetableState.SEEDED));
+        assertEquals(
+                new StoreSeeding.Plan(true,
+                        "the store's codetables were read by an older reader revision"),
+                StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
+                        Optional.of(with), folder, CodetableState.OUTDATED));
+        StoreSeeding.Plan same = new StoreSeeding.Plan(false,
+                "the store was seeded from the configured source");
+        assertEquals(same, StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p,
+                EngineStore.Condition.OPEN, Optional.of(with), folder, CodetableState.SEEDED));
+        assertEquals(same, StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p,
+                EngineStore.Condition.OPEN, Optional.of(with), folder, CodetableState.NOT_SEEDED));
+        assertEquals(same,
+                StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
+                        Optional.of(without), null, CodetableState.OUTDATED),
+                "without a folder an outdated part is not re-read: there is nothing to read");
+    }
+
+
+    /**
+     * G-350 end to end: the configured folder reaches the seed source, the seed record carries it,
+     * and the next start with the same folder does not seed again; a failure naming the folder is
+     * served without the server path.
+     */
+    @Test
+    void theConfiguredCodetablesFolderReachesTheSeedAndItsRecord(@TempDir Path aDir)
+        throws Exception
+    {
+        Path file = aDir.resolve("metadata-store.zip");
+        Path folder = aDir.resolve("codetables");
+        EditorProperties p = props(SeedType.GITHUB_PKL, "v0.17.1");
+        p.getStore().getSeed().setCodetablesDir(" " + folder + " ");
+        FakeSource source = new FakeSource();
+        try (EngineStore store = new EngineStore(file))
+        {
+            await(new StoreSeeding(store, p, source).start());
+            assertTrue(store.available(), store.unavailableReason());
+            assertEquals(folder.toAbsolutePath().normalize(), source.last.codetablesDir());
+        }
+        assertEquals(folder.toAbsolutePath().normalize().toString(),
+                StoreSeeding.readSidecar(file).orElseThrow().codetablesDir());
+        try (EngineStore store = new EngineStore(file))
+        {
+            assertTrue(new StoreSeeding(store, p, source).start().isEmpty(),
+                    "the same folder: no second seed");
+        }
+        assertEquals(1, source.calls.get());
+
+        StoreSeeding seeding = new StoreSeeding(new EngineStore(file), p, source);
+        assertEquals("the codetables folder <editor.store.seed.codetables-dir> is not a directory",
+                seeding.scrub("the codetables folder " + folder.toAbsolutePath().normalize()
+                        + " is not a directory", file));
     }
 
 

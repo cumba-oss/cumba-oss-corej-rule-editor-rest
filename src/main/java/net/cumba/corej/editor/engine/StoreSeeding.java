@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
+import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.config.EditorProperties.SeedType;
@@ -113,10 +114,23 @@ public class StoreSeeding
      * @param pending
      *            true while the store is being moved into place: a record left PENDING never
      *            matches the configured source, so the next start re-seeds
+     * @param codetablesDir
+     *            the absolute codetables folder the seed read (G-350), null when none was
+     *            configured (an older record counts as none): part of the source, so another
+     *            configured folder re-seeds
      */
     public record Sidecar(String type, @Nullable String tag, String seededAt,
-            @Nullable String source, @Nullable Boolean complete, @Nullable Boolean pending)
+            @Nullable String source, @Nullable Boolean complete, @Nullable Boolean pending,
+            @Nullable String codetablesDir)
     {
+
+        /** A record without a codetables folder. */
+        public Sidecar(String aType, @Nullable String aTag, String aSeededAt,
+                @Nullable String aSource, @Nullable Boolean aComplete, @Nullable Boolean aPending)
+        {
+            this(aType, aTag, aSeededAt, aSource, aComplete, aPending, null);
+        }
+
 
         /** A complete, recorded seed. */
         public Sidecar(String aType, @Nullable String aTag, String aSeededAt,
@@ -310,7 +324,8 @@ public class StoreSeeding
             }
         }
         Plan plan = decide(config.getType(), config.getPklTag(), target, store.condition(),
-                target == null ? Optional.empty() : readSidecar(target));
+                target == null ? Optional.empty() : readSidecar(target), codetablesDir(),
+                store.codetables().state());
         LOG.info("metadata store seeding ({}, {}): {}", config.getType(), label(), plan.why());
         if (!plan.seed() || target == null)
         {
@@ -398,6 +413,27 @@ public class StoreSeeding
     static Plan decide(SeedType aType, @Nullable String aTag, @Nullable Path aTarget,
             EngineStore.Condition aCondition, Optional<Sidecar> aSidecar)
     {
+        return decide(aType, aTag, aTarget, aCondition, aSidecar, null, CodetableState.NOT_SEEDED);
+    }
+
+
+    /**
+     * The start-up decision, the configured codetables folder (G-350) and the open store's
+     * codetables state included: a folder other than the one the sidecar records (none counts as
+     * one) re-seeds, and so does a configured folder whose part an older reader wrote
+     * ({@link CodetableState#OUTDATED}). A part that is {@code NOT_SEEDED} after a seed of the same
+     * folder is left alone: the folder held no codetable the reader recognises, and a re-seed would
+     * read the same folder again at every start ({@code /api/info} reports the state).
+     *
+     * @param aCodetablesDir
+     *            the configured codetables folder (absolute, normalised), null when none
+     * @param aCodetables
+     *            the open store's codetables state (read only when the store is OPEN)
+     */
+    static Plan decide(SeedType aType, @Nullable String aTag, @Nullable Path aTarget,
+            EngineStore.Condition aCondition, Optional<Sidecar> aSidecar,
+            @Nullable Path aCodetablesDir, CodetableState aCodetables)
+    {
         if (aType == SeedType.NONE)
         {
             return Plan.skip("seeding is off (NONE)");
@@ -414,15 +450,17 @@ public class StoreSeeding
                 .skip("the store was written by a newer build and is never replaced automatically");
         case UNREADABLE -> Plan.skip("the store is unreadable; left alone (replace it by hand"
                 + " or delete it to have it seeded)");
-        case OPEN -> aSidecar.map(s -> decideOpen(s, aType, aTag)).orElseGet(
-                () -> Plan.skip("the store has no seed record (mounted by hand); left alone"));
+        case OPEN -> aSidecar.map(s -> decideOpen(s, aType, aTag, aCodetablesDir, aCodetables))
+                .orElseGet(() -> Plan
+                        .skip("the store has no seed record (mounted by hand); left alone"));
         case NOT_CONFIGURED, SEEDING, SEED_FAILED -> Plan
                 .skip("nothing to do (" + aCondition + ")");
         };
     }
 
 
-    private static Plan decideOpen(Sidecar aSidecar, SeedType aType, @Nullable String aTag)
+    private static Plan decideOpen(Sidecar aSidecar, SeedType aType, @Nullable String aTag,
+            @Nullable Path aCodetablesDir, CodetableState aCodetables)
     {
         if (aSidecar.isPending())
         {
@@ -437,6 +475,19 @@ public class StoreSeeding
         if (aSidecar.isIncomplete())
         {
             return Plan.seed("the last seed from the configured source was incomplete");
+        }
+        String folder = aCodetablesDir == null ? null : aCodetablesDir.toString();
+        if (!Objects.equals(folder, aSidecar.codetablesDir()))
+        {
+            return Plan.seed(folder == null
+                    ? "the store was seeded with a codetables folder, none is configured now"
+                    : aSidecar.codetablesDir() == null
+                            ? "a codetables folder is configured, the store was seeded without one"
+                            : "the store was seeded from another codetables folder");
+        }
+        if (folder != null && aCodetables == CodetableState.OUTDATED)
+        {
+            return Plan.seed("the store's codetables were read by an older reader revision");
         }
         return Plan.skip("the store was seeded from the configured source");
     }
@@ -456,6 +507,18 @@ public class StoreSeeding
     private static @Nullable String strip(@Nullable String aValue)
     {
         return aValue == null ? null : aValue.strip();
+    }
+
+
+    /**
+     * {@code editor.store.seed.codetables-dir} as an absolute, normalised path (the form the
+     * sidecar records), null when blank.
+     */
+    @Nullable
+    Path codetablesDir()
+    {
+        String dir = strip(config.getCodetablesDir());
+        return dir == null || dir.isEmpty() ? null : Path.of(dir).toAbsolutePath().normalize();
     }
 
 
@@ -548,9 +611,8 @@ public class StoreSeeding
             }
             staging = Files.createTempFile(dir, aTarget.getFileName() + STAGING_INFIX, "");
             Files.delete(staging); // the seeder writes it; it must not find an empty baseline
-            StoreSeedSource.Outcome outcome = source.seed(
-                    new StoreSeedSource.Request(config.getType(), tag, config.getApiKey()),
-                    staging);
+            StoreSeedSource.Outcome outcome = source.seed(new StoreSeedSource.Request(
+                    config.getType(), tag, config.getApiKey(), codetablesDir()), staging);
             if (outcome.products() + outcome.ctPackages() == 0)
             {
                 throw new IOException("the seed source yielded no metadata");
@@ -642,8 +704,9 @@ public class StoreSeeding
                 (System.nanoTime() - aT0) / 1_000_000_000L, scrub(aOutcome.summary(), aTarget));
         try
         {
-            writeSidecar(aTarget,
-                    new Sidecar(type, aTag, now, aOutcome.sourceRef(), aOutcome.complete(), null));
+            Path folder = codetablesDir();
+            writeSidecar(aTarget, new Sidecar(type, aTag, now, aOutcome.sourceRef(),
+                    aOutcome.complete(), null, folder == null ? null : folder.toString()));
         }
         catch (IOException | RuntimeException e)
         {
@@ -781,6 +844,12 @@ public class StoreSeeding
             out = out.replace(key.strip(), "***");
         }
         out = EngineStore.withoutDirectory(out, aTarget);
+        Path folder = codetablesDir();
+        if (folder != null)
+        {
+            // a server path, never served (G-350: the reader names its folder in a failure)
+            out = out.replace(folder.toString(), "<editor.store.seed.codetables-dir>");
+        }
         Path dir = aTarget.toAbsolutePath().getParent();
         if (dir != null)
         {

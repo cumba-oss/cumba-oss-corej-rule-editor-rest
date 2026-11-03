@@ -89,8 +89,21 @@ public final class Dtos
             @Schema(description = "true exactly while a seed of the store runs (first seed or re-seed)") boolean seeding,
             @Schema(description = "the last or ongoing seed's state, whether or not a store is open"
                     + " (e.g. 'seeding (API)…', 'seed failed (API): …', 'incomplete (API): …');"
-                    + " empty when there is nothing to say") String seedStatus)
-    {
+                    + " empty when there is nothing to say") String seedStatus,
+            @Schema(description = "the open store's codetables part (G-350):"
+                    + " SEEDED, NOT_SEEDED (re-seed with editor.store.seed.codetables-dir),"
+                    + " OUTDATED (an older reader wrote it: re-seed) or UNKNOWN without a store",
+                    allowableValues =
+                    {
+                            "SEEDED", "NOT_SEEDED", "OUTDATED", "UNKNOWN"
+                    }) String storeCodetables,
+            @Schema(description = "the seeded codetable editions, <ID>@<yyyy-MM-dd>; empty"
+                    + " unless seeded or outdated") List<String> storeCodetableEditions){
+
+        public EngineInfo
+        {
+            storeCodetableEditions = List.copyOf(storeCodetableEditions);
+        }
     }
 
 

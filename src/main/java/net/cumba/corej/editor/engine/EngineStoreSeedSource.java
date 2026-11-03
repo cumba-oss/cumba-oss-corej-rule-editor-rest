@@ -102,7 +102,8 @@ public class EngineStoreSeedSource implements StoreSeedSource
     public Outcome seed(Request aRequest, Path aStaging) throws IOException
     {
         StoreSeedOptions options = StoreSeedOptions.of(aStaging).withRefresh(true)
-                .withFetchedAt(Instant.now().toString());
+                .withFetchedAt(Instant.now().toString())
+                .withCodetablesDir(aRequest.codetablesDir());
         Path dir = aStaging.toAbsolutePath().getParent();
         if (dir == null)
         {
@@ -115,13 +116,25 @@ public class EngineStoreSeedSource implements StoreSeedSource
             StoreSeedReport report = seeder.seed(aRequest, options, scratch);
             return outcome(report.summary(), report.productsSeeded() + report.productsCarried(),
                     report.ctPackagesFetched() + report.ctPackagesCarried(),
-                    report.ctPackagesMissed(), report.warnings(), report.details(),
+                    report.ctPackagesMissed(), report.warnings(), detailLines(report),
                     report.sourceRef());
         }
         finally
         {
             deleteTree(scratch);
         }
+    }
+
+
+    /**
+     * The report's detail lines, then its {@code codetables: } lines (G-350): what the store's
+     * codetables part now holds, or why it holds none — INFO lines, never warnings.
+     */
+    static List<String> detailLines(StoreSeedReport aReport)
+    {
+        List<String> lines = new ArrayList<>(aReport.details());
+        lines.addAll(aReport.codetableLines());
+        return lines;
     }
 
 

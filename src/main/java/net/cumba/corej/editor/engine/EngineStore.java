@@ -3,10 +3,12 @@ package net.cumba.corej.editor.engine;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.StoreFormatException;
+import net.cumba.cdisc.metadata.store.StoredCodetables;
 import net.cumba.corej.core.RuleLanguage;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
 import net.cumba.corej.editor.config.EditorProperties;
@@ -88,10 +90,36 @@ public final class EngineStore implements AutoCloseable
      *            ("seeding (API)…", "seed failed (API): …", "incomplete (API): …"); empty when
      *            there is nothing to say (no seed ran, or it completed) — never the key or a server
      *            path
+     * @param codetables
+     *            the open store's codetables part (G-350 V1): {@code SEEDED}, {@code NOT_SEEDED}
+     *            (re-seed with {@code editor.store.seed.codetables-dir}), {@code OUTDATED} (an
+     *            older reader wrote it: re-seed), or {@link #UNKNOWN} without a store
+     * @param codetableEditions
+     *            the seeded editions, {@code <ID>@<yyyy-MM-dd>} by id then date; empty unless
+     *            seeded or outdated
+     * @param codetableReaderRevision
+     *            the reader revision that wrote the part, 0 without one
      */
     public record Status(boolean available, int formatVersion, String reason, boolean seeding,
-            String seedStatus)
+            String seedStatus, String codetables, List<String> codetableEditions,
+            int codetableReaderRevision)
     {
+
+        /** What {@link #codetables} reads without an open store: nothing can be told. */
+        public static final String UNKNOWN = "UNKNOWN";
+
+        public Status
+        {
+            codetableEditions = List.copyOf(codetableEditions);
+        }
+
+
+        /** A status without an open store: its codetables are {@link #UNKNOWN}. */
+        public Status(boolean aAvailable, int aFormatVersion, String aReason, boolean aSeeding,
+                String aSeedStatus)
+        {
+            this(aAvailable, aFormatVersion, aReason, aSeeding, aSeedStatus, UNKNOWN, List.of(), 0);
+        }
     }
 
 
@@ -308,12 +336,35 @@ public final class EngineStore implements AutoCloseable
 
 
     /** Availability, format and reason read from ONE state (a store may open in between). */
+    @SuppressWarnings("PMD.CloseResource") // the open store is the state's, closed by close()
     public Status status()
     {
         State s = state;
         MetadataStore open = s.store();
-        return new Status(open != null, open == null ? -1 : open.manifest().formatVersion(),
-                s.reason(), s.seeding(), s.seedStatus());
+        if (open == null)
+        {
+            return new Status(false, -1, s.reason(), s.seeding(), s.seedStatus());
+        }
+        StoredCodetables codetables = open.codetables();
+        List<String> editions = codetables instanceof StoredCodetables.Seeded seeded
+                ? seeded.editions().stream().map(e -> e.id() + "@" + e.edition()).toList()
+                : List.of();
+        int revision = codetables instanceof StoredCodetables.Seeded seeded
+                ? seeded.readerRevision()
+                : 0;
+        return new Status(true, open.manifest().formatVersion(), s.reason(), s.seeding(),
+                s.seedStatus(), codetables.state().name(), editions, revision);
+    }
+
+
+    /**
+     * The open store's codetables part (G-350); {@link StoredCodetables#notSeeded()} without a
+     * store.
+     */
+    public StoredCodetables codetables()
+    {
+        MetadataStore open = state.store();
+        return open == null ? StoredCodetables.notSeeded() : open.codetables();
     }
 
 

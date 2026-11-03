@@ -9,6 +9,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import net.cumba.cdisc.metadata.store.CodetableFixtures;
+import net.cumba.cdisc.metadata.store.CodetableState;
+import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.testing.TestStore;
 import org.junit.jupiter.api.Test;
@@ -68,6 +71,46 @@ class EngineStoreTest
         }
         assertNull(EngineStore.resolve(" "), "blank defers to the engine's own resolution,"
                 + " which finds nothing in this test JVM");
+    }
+
+
+    /**
+     * G-350 V1: the status reports the open store's codetables part — its state, editions and
+     * reader revision; UNKNOWN without a store, NOT_SEEDED for a store without the part.
+     */
+    @Test
+    void theStatusReportsTheCodetablesPart(@TempDir Path aDir) throws IOException
+    {
+        Path seeded = aDir.resolve("seeded.zip");
+        TestStore.writeWithCodetables(seeded, CodetableFixtures.seeded());
+        try (EngineStore store = new EngineStore(seeded))
+        {
+            EngineStore.Status st = store.status();
+            assertEquals("SEEDED", st.codetables());
+            assertEquals(List.of("DD@2023-06-30", "ONCOLOGY@2026-09-25"), st.codetableEditions());
+            assertEquals(CodetableFolderReader.REVISION, st.codetableReaderRevision());
+            assertEquals(CodetableState.SEEDED, store.codetables().state());
+        }
+        Path outdated = aDir.resolve("outdated.zip");
+        TestStore.writeWithCodetables(outdated, CodetableFixtures.seeded(0));
+        try (EngineStore store = new EngineStore(outdated))
+        {
+            assertEquals("OUTDATED", store.status().codetables());
+            assertEquals(0, store.status().codetableReaderRevision());
+            assertEquals(2, store.status().codetableEditions().size());
+        }
+        Path plain = aDir.resolve("plain.zip");
+        TestStore.write(plain);
+        try (EngineStore store = new EngineStore(plain))
+        {
+            assertEquals("NOT_SEEDED", store.status().codetables());
+            assertEquals(List.of(), store.status().codetableEditions());
+        }
+        try (EngineStore store = new EngineStore(aDir.resolve("absent.zip")))
+        {
+            assertEquals(EngineStore.Status.UNKNOWN, store.status().codetables());
+            assertEquals(CodetableState.NOT_SEEDED, store.codetables().state());
+        }
     }
 
 

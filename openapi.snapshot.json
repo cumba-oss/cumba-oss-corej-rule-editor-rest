@@ -558,6 +558,18 @@
           "storeAvailable" : {
             "type" : "boolean"
           },
+          "storeCodetableEditions" : {
+            "description" : "the seeded codetable editions, <ID>@<yyyy-MM-dd>; empty unless seeded or outdated",
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "storeCodetables" : {
+            "description" : "the open store's codetables part (G-350): SEEDED, NOT_SEEDED (re-seed with editor.store.seed.codetables-dir), OUTDATED (an older reader wrote it: re-seed) or UNKNOWN without a store",
+            "enum" : [ "SEEDED", "NOT_SEEDED", "OUTDATED", "UNKNOWN" ],
+            "type" : "string"
+          },
           "storeFormat" : {
             "description" : "the open store's format version, -1 without a store",
             "format" : "int32",

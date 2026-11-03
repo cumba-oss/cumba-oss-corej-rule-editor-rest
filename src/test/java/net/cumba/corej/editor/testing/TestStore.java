@@ -7,6 +7,7 @@ import net.cumba.cdisc.metadata.store.MetadataStoreWriter;
 import net.cumba.cdisc.metadata.store.StoreProvenance;
 import net.cumba.cdisc.metadata.store.StoredClass;
 import net.cumba.cdisc.metadata.store.StoredCodelist;
+import net.cumba.cdisc.metadata.store.StoredCodetables;
 import net.cumba.cdisc.metadata.store.StoredCtPackage;
 import net.cumba.cdisc.metadata.store.StoredDataStructure;
 import net.cumba.cdisc.metadata.store.StoredDataset;
@@ -81,6 +82,18 @@ public final class TestStore
                 .productCatalogue(List.of(IG_KEY, MODEL_KEY, ADAM_KEY))
                 .addProvenance(new StoreProvenance("fixture", aRef, "2026-10-06T00:00:00Z"))
                 .write(aFile);
+    }
+
+
+    /** The same store with {@code aCodetables} as its codetables part (G-350). */
+    public static void writeWithCodetables(Path aFile, StoredCodetables aCodetables)
+        throws IOException
+    {
+        new MetadataStoreWriter().addProduct(ig()).addProduct(model()).addProduct(adam())
+                .addCtPackage(ct()).publishedCtPackages(List.of(CT_PACKAGE))
+                .productCatalogue(List.of(IG_KEY, MODEL_KEY, ADAM_KEY))
+                .addProvenance(new StoreProvenance("fixture", "TestStore", "2026-10-06T00:00:00Z"))
+                .codetables(aCodetables).write(aFile);
     }
 
 

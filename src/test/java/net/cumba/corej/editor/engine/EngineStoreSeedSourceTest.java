@@ -93,6 +93,44 @@ class EngineStoreSeedSourceTest
     }
 
 
+    /**
+     * G-350: the request's codetables folder reaches the seed options, and the report's
+     * {@code codetables:} lines follow its detail lines in the outcome (logged, never warnings).
+     */
+    @Test
+    void theCodetablesFolderReachesTheSeedAndItsLinesTheDetails(@TempDir Path aDir)
+        throws IOException
+    {
+        Path folder = aDir.resolve("codetables");
+        StoreSeedSource.Request request = new StoreSeedSource.Request(SeedType.GITHUB_PKL,
+                "v0.17.1", null, folder);
+        List<StoreSeedOptions> options = new ArrayList<>();
+        StoreSeedReport[] given = new StoreSeedReport[1];
+        EngineStoreSeedSource source = new EngineStoreSeedSource((aRequest, aOptions, aScratch) ->
+        {
+            options.add(aOptions);
+            given[0] = new StoreSeedReport(3, 4, 5, 6, List.of(), List.of(), "ref",
+                    aOptions.target(), 0L, StoreSeedReport.Normalisations.NONE, List.of(),
+                    List.of("stale erratum"), List.of(), List.of(), List.of(), List.of(), List.of(),
+                    List.of(),
+                    List.of("codetables: read 1 editions from " + folder + ": DD@2023-06-30"));
+            return given[0];
+        });
+
+        StoreSeedSource.Outcome o = source.seed(request,
+                aDir.resolve("metadata-store.zip.seed-staging-3"));
+
+        assertEquals(folder, options.get(0).codetablesDir());
+        List<String> expected = new ArrayList<>(given[0].details());
+        expected.add("codetables: read 1 editions from " + folder + ": DD@2023-06-30");
+        assertFalse(given[0].details().isEmpty(), "the stale erratum is a detail line");
+        assertEquals(expected, o.details());
+        assertEquals(List.of(), o.warnings());
+        assertEquals("Request[type=GITHUB_PKL, tag=v0.17.1, codetablesDir=" + folder + "]",
+                request.toString());
+    }
+
+
     @Test
     void aFailingSeedLeavesNoScratch(@TempDir Path aDir) throws IOException
     {

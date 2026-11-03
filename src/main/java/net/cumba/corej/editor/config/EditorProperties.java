@@ -825,6 +825,8 @@ public class EditorProperties
 
         private @Nullable String apiKey;
 
+        private @Nullable String codetablesDir;
+
         public SeedType getType()
         {
             return type;
@@ -869,12 +871,31 @@ public class EditorProperties
         }
 
 
+        /**
+         * The folder of the user's CDISC codetable mapping files a seed reads into the store's
+         * codetables part (PLAN-corej-engine-sdtm-increment-gaps G-350); blank = none, and the
+         * seeded store then holds no codetables (an editor seed always refreshes). The folder is
+         * part of the seed's source: naming another one (or none) re-seeds at the next start.
+         */
+        public @Nullable String getCodetablesDir()
+        {
+            return codetablesDir;
+        }
+
+
+        public void setCodetablesDir(@Nullable String aCodetablesDir)
+        {
+            codetablesDir = aCodetablesDir;
+        }
+
+
         /** Never the key: only whether one is set. */
         @Override
         public String toString()
         {
             return "Seed[type=" + type + ", pklTag=" + pklTag + ", apiKey="
-                    + (apiKey == null || apiKey.isBlank() ? "<unset>" : "<set>") + "]";
+                    + (apiKey == null || apiKey.isBlank() ? "<unset>" : "<set>")
+                    + ", codetablesDir=" + codetablesDir + "]";
         }
     }
 }

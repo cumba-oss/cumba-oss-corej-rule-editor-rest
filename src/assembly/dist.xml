@@ -10,6 +10,8 @@
         ├── cumba-oss-corej-rule-editor-rest.conf   its sidecar config — editable after unzip
         ├── run.sh   run.bat
         ├── config/                             external Spring config (application.yaml)
+        ├── THIRD-PARTY.txt                     the third-party licence list (U2-64)
+        ├── third-party/<artifactId>/META-INF/  each dependency's NOTICE / LICENSE texts
         └── lib/                                this project's jar + every runtime dependency
 
     ⭐ The launcher jar and the .conf MUST share a basename: the launcher strips ".jar"
@@ -84,6 +86,11 @@
             <source>src/main/dist/run.bat</source>
             <outputDirectory>/</outputDirectory>
         </file>
+        <!-- U2-64: the third-party licence list (license:add-third-party, see the pom). -->
+        <file>
+            <source>${project.build.directory}/generated-sources/license/THIRD-PARTY.txt</source>
+            <outputDirectory>/</outputDirectory>
+        </file>
     </files>
 
     <fileSets>
@@ -96,6 +103,14 @@
         <fileSet>
             <directory>src/main/dist/config</directory>
             <outputDirectory>config</outputDirectory>
+        </fileSet>
+        <!--
+            U2-64: every third-party dependency's META-INF NOTICE and LICENSE texts, one
+            directory per artifact (dependency:unpack-dependencies, see the pom).
+        -->
+        <fileSet>
+            <directory>${project.build.directory}/third-party-notices</directory>
+            <outputDirectory>third-party</outputDirectory>
         </fileSet>
     </fileSets>
 

@@ -24,15 +24,27 @@ public interface StoreSeedSource
      *            the cdisc-rules-engine tag ({@code GITHUB_PKL}), else null
      * @param apiKey
      *            the CDISC Library API key ({@code API}), else null — ⛔ a secret: never logged
+     * @param codetablesDir
+     *            the folder of CDISC codetable mapping files read into the store's codetables part
+     *            (G-350), else null (the seeded store holds none)
      */
-    record Request(SeedType type, @Nullable String tag, @Nullable String apiKey)
+    record Request(SeedType type, @Nullable String tag, @Nullable String apiKey,
+            @Nullable Path codetablesDir)
     {
+
+        /** A request without a codetables folder. */
+        public Request(SeedType aType, @Nullable String aTag, @Nullable String aApiKey)
+        {
+            this(aType, aTag, aApiKey, null);
+        }
+
 
         /** Never the key. */
         @Override
         public String toString()
         {
-            return "Request[type=" + type + ", tag=" + tag + "]";
+            return "Request[type=" + type + ", tag=" + tag
+                    + (codetablesDir == null ? "" : ", codetablesDir=" + codetablesDir) + "]";
         }
     }
 
@@ -58,7 +70,8 @@ public interface StoreSeedSource
      * @param details
      *            the seeder's per-entry detail lines ({@code StoreSeedReport.details()}: a stale
      *            erratum, a seed supplement IGNORED or REPLACING a copy the seed did not carry, a
-     *            footnote-marker label) — logged, never a warning; empty on a conforming seed
+     *            footnote-marker label), then its {@code codetables: } lines
+     *            ({@code StoreSeedReport.codetableLines()}, G-350) — logged, never a warning
      * @param sourceRef
      *            where the content came from (e.g. the repository at the tag and its commit), or
      *            null

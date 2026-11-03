@@ -79,6 +79,7 @@ public class InfoController
                 anonymous.available(),
                 new Dtos.EngineInfo(runs.engineVersionOrNull(), EngineStore.languageLevel(),
                         st.available(), st.formatVersion(), st.reason(), runTimeoutSeconds,
-                        maxBufferBytes, st.seeding(), st.seedStatus()));
+                        maxBufferBytes, st.seeding(), st.seedStatus(), st.codetables(),
+                        st.codetableEditions()));
     }
 }

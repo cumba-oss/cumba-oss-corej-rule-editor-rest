@@ -153,6 +153,16 @@ editor:
       # The CDISC Library API key, for API only. ⛔ A secret: never logged, never served (not in
       # /api/info, not in a reason or an error). EDITOR_STORE_SEED_API_KEY.
       api-key:
+      # The folder of CDISC codetable mapping files you downloaded
+      # (<ID>_Codetable_Mapping_<yyyy-MM-dd>.xlsx), read into the store's codetables at every
+      # seed; blank = the seeded store holds none (codetable rules SKIP with "re-seed"). The
+      # folder is part of the seed's source (recorded in <store>.seed.json): naming another one,
+      # or removing it, re-seeds at the next start, and so does a store whose codetables an
+      # older reader wrote. Keep earlier codetable editions in the folder: only editions dated
+      # on or before the bound CT apply. /api/info reports engine.storeCodetables (SEEDED,
+      # NOT_SEEDED, OUTDATED, UNKNOWN) and engine.storeCodetableEditions.
+      # EDITOR_STORE_SEED_CODETABLES_DIR.
+      codetables-dir:
   # ---- the brand of the bundled SPA (-Pbundle-web; PLAN-web-branding-and-theme) -------------
   # A brand is a named folder (brand.css with the design tokens for light and dark, an optional
   # brand.json for a logo) served as /brand/. `neutral` (the default look) and `p300` ship with

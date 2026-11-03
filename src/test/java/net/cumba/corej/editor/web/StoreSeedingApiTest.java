@@ -120,6 +120,8 @@ class StoreSeedingApiTest
         assertTrue(engine.path("seeding").isBoolean(), info);
         assertTrue(engine.path("seeding").asBoolean(), "a seed runs");
         assertEquals("seeding (API)…", engine.path("seedStatus").asString());
+        assertEquals("UNKNOWN", engine.path("storeCodetables").asString(), "G-350 V1, no store");
+        assertEquals(0, engine.path("storeCodetableEditions").size(), info);
         MockHttpSession s = login(mvc, "mw", FakeForge.WRITE_TOKEN);
         assertEquals(0,
                 body(mvc.perform(
@@ -140,6 +142,9 @@ class StoreSeedingApiTest
         assertFalse(engine.path("seeding").asBoolean(), "the seed is over");
         assertTrue(engine.path("seeding").isBoolean(), info);
         assertEquals("", engine.path("seedStatus").asString(), "complete: nothing to say");
+        assertEquals("NOT_SEEDED", engine.path("storeCodetables").asString(),
+                "G-350 V1: no codetables folder, no part");
+        assertTrue(engine.path("storeCodetableEditions").isArray(), info);
         assertEquals(TestStore.CT_PACKAGE,
                 body(mvc.perform(
                         get("/api/engine/ct").param("codelist", TestStore.SEX_CODELIST).session(s))
