@@ -106,10 +106,20 @@
         </fileSet>
         <!--
             U2-64: every third-party dependency's META-INF NOTICE and LICENSE texts, one
-            directory per artifact (dependency:unpack-dependencies, see the pom).
+            directory per artifact, <groupId as a path>/<artifactId>/<version>/
+            (dependency:unpack-dependencies, see the pom).
         -->
         <fileSet>
             <directory>${project.build.directory}/third-party-notices</directory>
+            <outputDirectory>third-party</outputDirectory>
+        </fileSet>
+        <!--
+            Review REV-B M3: the licence texts of the jars that ship none of their own, and one copy of
+            the Apache License 2.0, in the same third-party/<groupId as a path>/<artifactId>/<version>/
+            tree (src/license/third-party/SOURCES.txt names each text's origin).
+        -->
+        <fileSet>
+            <directory>${project.basedir}/src/license/third-party</directory>
             <outputDirectory>third-party</outputDirectory>
         </fileSet>
     </fileSets>
