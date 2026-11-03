@@ -1972,6 +1972,13 @@
                         the container image carry, not the intermediate target/ files.
                         Planted controls: drop THIRD-PARTY.txt's <file> from dist.xml ⇒ red; delete curvesapi's
                         text from src/license/third-party/ ⇒ red (review REV-B M3).
+                        Review REV-C L-4: the shared Apache copy covers an entry only when its ONE
+                        licence is Apache 2.0, or when its coordinate is on the dual-licence
+                        allowlist `dual` (measured: an OR with Apache 2.0; a listed entry that stops
+                        being one reds). Every other entry, a multi-licence one included, needs a
+                        file NAMED licen[cs]e or copying in its directory (a NOTICE alone is not a
+                        licence text). Planted controls: a NOTICE-only directory ⇒ red; a dual
+                        entry off the allowlist ⇒ red.
                     -->
                     <execution>
                         <id>verify-third-party-staged</id>
@@ -1989,6 +1996,11 @@
                                         names = new String[] { "(org.apache.poi:poi:", "(org.apache.poi:poi-ooxml:", "(org.apache.poi:poi-ooxml-lite:", "(org.apache.xmlbeans:xmlbeans:", "(org.apache.commons:commons-collections4:", "(org.apache.commons:commons-math3:", "(com.zaxxer:SparseBitSet:", "(com.github.virtuald:curvesapi:", "(org.apache.logging.log4j:log4j-api:" };
                                         for (i = 0; i < names.length; i++) { if (text.indexOf(names[i]) < 0) { System.out.println("[verify-third-party-staged] THIRD-PARTY.txt does not list " + names[i]); ok = false; } }
                                         if (!new java.io.File(base, "third-party/LICENSE-Apache-2.0.txt").isFile()) { System.out.println("[verify-third-party-staged] third-party/LICENSE-Apache-2.0.txt is not staged"); ok = false; }
+                                        dual = new java.util.TreeSet(java.util.Arrays.asList(new String[] {  }));
+                                        dualSeen = new java.util.TreeSet();
+                                        licence = java.util.regex.Pattern.compile("\\(([^()]*(?:\\([^()]*\\)[^()]*)*)\\)");
+                                        version2 = java.util.regex.Pattern.compile("\\b2(?:\\.0)?\\b");
+                                        textName = java.util.regex.Pattern.compile("(?i).*(?:licen[cs]e|copying).*");
                                         line = java.util.regex.Pattern.compile("^\\s+((?:\\([^()]*(?:\\([^()]*\\)[^()]*)*\\)\\s*)+).*\\(([^:()\\s]+):([^:()\\s]+):([^\\s()]+)(?: - [^)]*)?\\)\\s*$", java.util.regex.Pattern.MULTILINE);
                                         m = line.matcher(text);
                                         listed = 0;
@@ -1997,21 +2009,28 @@
                                             coordinate = m.group(2) + ":" + m.group(3) + ":" + m.group(4);
                                             dir = new java.io.File(base, "third-party/" + m.group(2).replace('.', '/') + "/" + m.group(3) + "/" + m.group(4));
                                             if ((m.group(3).equals("poi") || m.group(3).equals("poi-ooxml")) && !new java.io.File(dir, "META-INF/NOTICE").isFile()) { System.out.println("[verify-third-party-staged] Apache POI's NOTICE is not staged: " + dir + "/META-INF/NOTICE"); ok = false; }
-                                            if (m.group(1).toLowerCase().indexOf("apache") >= 0) { continue; }
+                                            lm = licence.matcher(m.group(1));
+                                            licences = 0;
+                                            apache2 = 0;
+                                            while (lm.find()) { licences++; l = lm.group(1).toLowerCase(); if (l.indexOf("apache") >= 0 && version2.matcher(l).find()) { apache2++; } }
+                                            key = m.group(2) + ":" + m.group(3);
+                                            if (licences == 1 && apache2 == 1) { continue; }
+                                            if (licences > 1 && apache2 >= 1 && dual.contains(key)) { dualSeen.add(key); continue; }
                                             found = false;
                                             stack = new java.util.ArrayDeque();
                                             stack.push(dir);
                                             while (!found && !stack.isEmpty()) {
                                                 files = stack.pop().listFiles();
                                                 if (files == null) { continue; }
-                                                for (j = 0; j < files.length; j++) { if (files[j].isFile()) { found = true; } else { stack.push(files[j]); } }
+                                                for (j = 0; j < files.length; j++) { if (files[j].isFile()) { if (textName.matcher(files[j].getName()).matches()) { found = true; } } else { stack.push(files[j]); } }
                                             }
-                                            if (!found) { System.out.println("[verify-third-party-staged] no licence text staged for " + coordinate + " " + m.group(1).trim() + " under " + dir + ": add it to src/license/third-party/ (see SOURCES.txt there)"); ok = false; }
+                                            if (!found) { System.out.println("[verify-third-party-staged] no licence text (a file named licen[cs]e or copying) staged for " + coordinate + " " + m.group(1).trim() + (licences > 1 ? " (several licences, not on the dual-licence allowlist)" : "") + " under " + dir + ": add it to src/license/third-party/ (see SOURCES.txt there)"); ok = false; }
                                         }
+                                        for (it = dual.iterator(); it.hasNext();) { d = it.next(); if (!dualSeen.contains(d)) { System.out.println("[verify-third-party-staged] the dual-licence allowlist names " + d + ", which THIRD-PARTY.txt does not list with an Apache 2.0 option among several licences: remove it from the list or re-check the entry"); ok = false; } }
                                         if (listed == 0) { System.out.println("[verify-third-party-staged] THIRD-PARTY.txt lists no artifact the guard's line pattern reads"); ok = false; }
                                         return ok;
                                     ]]></condition>
-                                    <message>The distribution's third-party licence material is incomplete (each gap is printed above as [verify-third-party-staged]): THIRD-PARTY.txt must exist and name Apache POI's transitive set, POI's NOTICE and the Apache License 2.0 copy must be staged, and every listed artifact under a licence other than Apache's needs a text in third-party/&lt;groupId as a path&gt;/&lt;artifactId&gt;/&lt;version&gt;/ - unpacked from its jar (unpack-third-party-notices) or shipped from src/license/third-party/ (src/assembly/dist.xml). An assembly fileSet whose directory is missing copies nothing, silently.</message>
+                                    <message>The distribution's third-party licence material is incomplete (each gap is printed above as [verify-third-party-staged]): THIRD-PARTY.txt must exist and name Apache POI's transitive set, POI's NOTICE and the Apache License 2.0 copy must be staged, and every listed artifact other than a single Apache 2.0 licence or an entry of the dual-licence allowlist (an OR with Apache 2.0, measured) needs a file named licen[cs]e or copying in third-party/&lt;groupId as a path&gt;/&lt;artifactId&gt;/&lt;version&gt;/ - unpacked from its jar (unpack-third-party-notices) or shipped from src/license/third-party/ (src/assembly/dist.xml). An assembly fileSet whose directory is missing copies nothing, silently.</message>
                                 </evaluateBeanshell>
                             </rules>
                             <fail>true</fail>

@@ -263,6 +263,9 @@ branch declares none): the SPA's engine-version banner compares the two (O13).
   recognised files differ from those — a file added, removed or replaced, or files in a folder that
   held none at the last seed — re-seeds at the next start too. A folder in step with the part stays
   (no re-seed loop), and so does a folder that cannot be read (WARNed; a seed would fail the same way).
+  A part a NEWER build wrote (a higher reader revision, which this build reads as not seeded) is not
+  compared with the folder and not re-seeded automatically (WARNed): two builds sharing the store
+  would otherwise replace each other's part on every start.
   `engine.storeCodetables` on `/api/info` reports the part — `SEEDED`, `NOT_SEEDED`, `OUTDATED`,
   or `UNKNOWN` without a store — with `engine.storeCodetableEditions` (`<ID>@<yyyy-MM-dd>`).
   Keep earlier codetable editions in the folder: only editions dated on or before the bound CT

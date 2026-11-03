@@ -1066,6 +1066,49 @@ class StoreSeedingTest
     }
 
 
+    /**
+     * Review REV-C L-1: a codetables part a NEWER reader wrote reads as not seeded on this older
+     * editor; the folder is not compared with it, so it is not re-seeded on every start (two builds
+     * sharing the store would alternate). A part of this build's revision still re-seeds when the
+     * folder's files differ.
+     */
+    @Test
+    void aNewerReadersPartIsNotReseededFromTheSameFolder(@TempDir Path aDir) throws Exception
+    {
+        Path file = aDir.resolve("metadata-store.zip");
+        Path folder = Files.createDirectories(aDir.resolve("codetables"));
+        net.cumba.cdisc.metadata.store.seed.codetable.CodetableWorkbooks.ddShaped()
+                .write(folder.resolve("DD_Codetable_Mapping_2023-06-30.xlsx"));
+        EditorProperties p = props(SeedType.GITHUB_PKL, "v0.17.1");
+        p.getStore().getSeed().setCodetablesDir(folder.toString());
+        FakeSource source = new FakeSource()
+        {
+
+            @Override
+            void write(Request aRequest, Path aStaging) throws IOException
+            {
+                TestStore.writeWithCodetables(aStaging,
+                        net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader
+                                .read(aRequest.codetablesDir()).codetables());
+            }
+        };
+        startOnce(file, p, source);
+        assertEquals(1, source.calls.get());
+
+        // A newer build re-seeded the shared store from the same folder.
+        TestStore.writeWithCodetables(file, net.cumba.cdisc.metadata.store.CodetableFixtures.seeded(
+                net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader.REVISION + 1));
+        startOnce(file, p, source);
+        assertEquals(1, source.calls.get(), "a newer reader's part is left alone");
+
+        // Premise: this build's own part with other files does re-seed.
+        TestStore.writeWithCodetables(file, net.cumba.cdisc.metadata.store.CodetableFixtures.seeded(
+                net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader.REVISION));
+        startOnce(file, p, source);
+        assertEquals(2, source.calls.get(), "this build's part with other files re-seeds");
+    }
+
+
     private static void startOnce(Path aFile, EditorProperties aProps, StoreSeedSource aSource)
         throws Exception
     {

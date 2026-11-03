@@ -1,16 +1,19 @@
 Licence texts this bundle ships for third-party jars that carry none of their own
 (PLAN-corej-engine-sdtm-increment-gaps U2-64, review REV-B M3). Each sits under
 third-party/<groupId as a path>/<artifactId>/<version>/, beside the texts unpacked from the
-jars; verify-third-party-staged fails the build when a listed non-Apache artifact's directory
-holds no file. LICENSE-Apache-2.0.txt is the one copy of the Apache License 2.0 for the
+jars; verify-third-party-staged fails the build when a listed artifact that is neither under
+the one licence Apache 2.0 nor on the guard's dual-licence allowlist holds no file named
+licen[cs]e or copying. LICENSE-Apache-2.0.txt is the one copy of the Apache License 2.0 for the
 Apache-licensed jars that ship no text. A version bump moves the directory: check the new
-release's licence, then move (or update) its texts.
+release's licence, then move (or update) its texts. Each source is the release tag of the
+shipped version (an exception says so on its line), fetched and compared byte for byte on
+2026-11-03 (review REV-C L-5).
 
 ch.qos.logback:logback-classic:1.5.38  LICENSE.txt  <- https://github.com/qos-ch/logback/blob/v_1.5.38/LICENSE.txt
-ch.qos.logback:logback-classic:1.5.38  LICENSE_EPLv2.txt  <- the Eclipse Public License 2.0 text (as in https://github.com/locationtech/jts/blob/1.19.0/LICENSE_EPLv2.txt)
+ch.qos.logback:logback-classic:1.5.38  LICENSE_EPLv2.txt  <- https://www.eclipse.org/org/documents/epl-2.0/EPL-2.0.txt (the Eclipse Foundation's text, the licence logback's own https://github.com/qos-ch/logback/blob/v_1.5.38/LICENSE.txt names; logback's source carries no copy)
 ch.qos.logback:logback-core:1.5.38  LICENSE.txt  <- https://github.com/qos-ch/logback/blob/v_1.5.38/LICENSE.txt
-ch.qos.logback:logback-core:1.5.38  LICENSE_EPLv2.txt  <- the Eclipse Public License 2.0 text (as in https://github.com/locationtech/jts/blob/1.19.0/LICENSE_EPLv2.txt)
-com.github.virtuald:curvesapi:1.08  license.txt  <- https://github.com/virtuald/curvesapi/blob/master/license.txt
-net.razorvine:pickle:1.5  LICENSE  <- https://github.com/irmen/pickle/blob/master/LICENSE
-org.eclipse.jgit:org.eclipse.jgit:7.8.0.202609011348-r  LICENSE  <- https://github.com/eclipse-jgit/jgit/blob/master/LICENSE
-org.webjars:webjars-locator-lite:1.1.4  LICENSE.md  <- https://github.com/webjars/webjars-locator-lite/blob/main/LICENSE.md
+ch.qos.logback:logback-core:1.5.38  LICENSE_EPLv2.txt  <- https://www.eclipse.org/org/documents/epl-2.0/EPL-2.0.txt (the Eclipse Foundation's text, the licence logback's own https://github.com/qos-ch/logback/blob/v_1.5.38/LICENSE.txt names; logback's source carries no copy)
+com.github.virtuald:curvesapi:1.08  license.txt  <- https://github.com/virtuald/curvesapi/blob/1.08/license.txt
+net.razorvine:pickle:1.5  LICENSE  <- https://github.com/irmen/pickle/blob/pickle-1.5/LICENSE
+org.eclipse.jgit:org.eclipse.jgit:7.8.0.202609011348-r  LICENSE  <- https://github.com/eclipse-jgit/jgit/blob/v7.8.0.202609011348-r/LICENSE
+org.webjars:webjars-locator-lite:1.1.4  LICENSE.md  <- https://github.com/webjars/webjars-locator-lite/blob/webjars-locator-lite-1.1.4/LICENSE.md

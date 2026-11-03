@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -419,9 +420,25 @@ public class StoreSeeding
         Path folder = codetablesDir();
         EngineStore.Condition condition = store.condition();
         StoredCodetables part = store.codetables();
+        // Review REV-C L-1: a part a NEWER reader wrote reads as not seeded here; comparing the
+        // folder with it would re-seed it on every start of this older editor, so two builds
+        // sharing the store would alternate. It is left alone, and the log says why.
+        OptionalInt newerPart = folder != null && target != null
+                && condition == EngineStore.Condition.OPEN
+                && part.state() == CodetableState.NOT_SEEDED
+                        ? CodetableFolderReader.newerReaderRevision(target)
+                        : OptionalInt.empty();
         FolderFiles folderFiles = folder != null && condition == EngineStore.Condition.OPEN
-                ? FolderFiles.of(folder, part)
-                : FolderFiles.NOT_COMPARED;
+                && newerPart.isEmpty() ? FolderFiles.of(folder, part) : FolderFiles.NOT_COMPARED;
+        if (newerPart.isPresent())
+        {
+            LOG.warn(
+                    "the metadata store's codetables were written by a newer build (reader"
+                            + " revision {} > {}), which this build cannot read; editor.store.seed"
+                            + ".codetables-dir is not compared with them, so they are not re-seeded"
+                            + " automatically",
+                    newerPart.getAsInt(), CodetableFolderReader.REVISION);
+        }
         if (folderFiles instanceof FolderFiles.Unreadable unreadable)
         {
             LOG.warn("editor.store.seed.codetables-dir cannot be read ({}); its files are not"
