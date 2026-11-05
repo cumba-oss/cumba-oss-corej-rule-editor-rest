@@ -80,7 +80,8 @@ public class EngineStoreSeedSource implements StoreSeedSource
      * @param aRepoUri
      *            the repository the pickles come from
      * @param aApiBaseUrl
-     *            the CDISC Library base URL; null = the client's default
+     *            the CDISC Library base URL (https); null = the CDISC Library itself, never the
+     *            environment's CDISC_API_URL
      */
     EngineStoreSeedSource(String aRepoUri, @Nullable String aApiBaseUrl)
     {
@@ -146,7 +147,8 @@ public class EngineStoreSeedSource implements StoreSeedSource
      * @param aRepoUri
      *            the repository the pickles come from
      * @param aApiBaseUrl
-     *            the CDISC Library base URL; null = the client's default
+     *            the CDISC Library base URL (https); null = the CDISC Library itself, never the
+     *            environment's CDISC_API_URL
      */
     static Seeder engineSeeder(String aRepoUri, @Nullable String aApiBaseUrl)
     {
@@ -160,7 +162,9 @@ public class EngineStoreSeedSource implements StoreSeedSource
                     throw new IOException("no CDISC Library API key is configured"
                             + " (editor.store.seed.api-key / EDITOR_STORE_SEED_API_KEY)");
                 }
-                CdiscLibraryAccess access = CdiscLibraryAccess.open(key, aApiBaseUrl, aScratch);
+                // no response cache (PLAN-feature-seed-from-cdisc-api SC-Q4 / SD-17): the scratch
+                // directory serves the pickle path only; a non-https URL is refused by the seed
+                CdiscLibraryAccess access = CdiscLibraryAccess.open(key, aApiBaseUrl);
                 return new WebApiStoreSeeder(access).seed(aOptions);
             }
             try (HttpArchivePickleSource source = new HttpArchivePickleSource(aRepoUri,

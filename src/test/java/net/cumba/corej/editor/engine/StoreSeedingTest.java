@@ -523,15 +523,36 @@ class StoreSeedingTest
     @Test
     void theProductionApiSeedWithAKeyAsksTheLibrary(@TempDir Path aDir) throws IOException
     {
-        // a key is configured: the seed goes to the (here unreachable) Library, it is never
-        // refused as keyless
+        // a key is configured: the seed goes to the (here unreachable, https) Library - it is
+        // neither refused as keyless nor for its scheme, so the request was attempted
+        Path staging = aDir.resolve("metadata-store.zip.seed-staging-1");
+        EngineStoreSeedSource source = new EngineStoreSeedSource("http://localhost:1/cdisc",
+                "https://localhost:1/api");
+        IOException e = assertThrows(IOException.class,
+                () -> source.seed(new StoreSeedSource.Request(SeedType.API, null, KEY), staging));
+        assertFalse(String.valueOf(e.getMessage()).contains("no CDISC Library API key"),
+                e.getMessage());
+        assertFalse(String.valueOf(e.getMessage()).contains("is not https"), e.getMessage());
+        assertFalse(String.valueOf(e.getMessage()).contains(KEY), e.getMessage());
+        assertEquals(List.of(), names(aDir), "the scratch is removed, nothing is staged");
+    }
+
+
+    /**
+     * PLAN-feature-seed-from-cdisc-api SD-17 / SD-21: the key is sent only over https - an http
+     * base URL is refused before any request, naming the URL and never the key.
+     */
+    @Test
+    void theProductionApiSeedRefusesAnHttpBaseUrl(@TempDir Path aDir) throws IOException
+    {
         Path staging = aDir.resolve("metadata-store.zip.seed-staging-1");
         EngineStoreSeedSource source = new EngineStoreSeedSource("http://localhost:1/cdisc",
                 "http://localhost:1/api");
         IOException e = assertThrows(IOException.class,
                 () -> source.seed(new StoreSeedSource.Request(SeedType.API, null, KEY), staging));
-        assertFalse(String.valueOf(e.getMessage()).contains("no CDISC Library API key"),
+        assertTrue(String.valueOf(e.getMessage()).contains("http://localhost:1/api is not https"),
                 e.getMessage());
+        assertFalse(String.valueOf(e.getMessage()).contains(KEY), e.getMessage());
         assertEquals(List.of(), names(aDir), "the scratch is removed, nothing is staged");
     }
 
