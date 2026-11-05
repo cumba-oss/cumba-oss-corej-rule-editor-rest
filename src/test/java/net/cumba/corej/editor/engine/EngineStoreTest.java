@@ -91,6 +91,17 @@ class EngineStoreTest
             assertEquals(CodetableFolderReader.REVISION, st.codetableReaderRevision());
             assertEquals(CodetableState.SEEDED, store.codetables().state());
         }
+        // PLAN-engine-corpus-unowned-gaps UG-4 (U-25): a part a newer build wrote stays NOT_SEEDED
+        // on the wire, but the internal revision names it (it was 0 for every non-seeded part)
+        Path newer = aDir.resolve("newer.zip");
+        TestStore.writeWithNewerCodetables(newer, CodetableFolderReader.REVISION + 1);
+        try (EngineStore store = new EngineStore(newer))
+        {
+            assertEquals("NOT_SEEDED", store.status().codetables());
+            assertEquals(CodetableFolderReader.REVISION + 1,
+                    store.status().codetableReaderRevision());
+            assertEquals(List.of(), store.status().codetableEditions());
+        }
         Path outdated = aDir.resolve("outdated.zip");
         TestStore.writeWithCodetables(outdated, CodetableFixtures.seeded(0));
         try (EngineStore store = new EngineStore(outdated))

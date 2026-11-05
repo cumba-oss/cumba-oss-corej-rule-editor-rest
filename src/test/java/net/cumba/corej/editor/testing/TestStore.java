@@ -98,6 +98,67 @@ public final class TestStore
 
 
     /**
+     * {@code PLAN-engine-corpus-unowned-gaps} UG-4: a store whose codetables part a NEWER build's
+     * reader wrote ({@code readerRevision} {@code aRevision}) — written seeded, then the part's
+     * bytes and their manifest hash replaced, as the store module's compatibility test does.
+     *
+     * @param aFile
+     *            the target
+     * @param aRevision
+     *            the part's reader revision, above this build's
+     * @throws IOException
+     *             on a write failure
+     */
+    public static void writeWithNewerCodetables(Path aFile, int aRevision) throws IOException
+    {
+        writeWithCodetables(aFile, net.cumba.cdisc.metadata.store.CodetableFixtures.seeded());
+        byte[] part = ("{\"readerRevision\":" + aRevision + "}")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.util.Map<String, byte[]> entries = new java.util.LinkedHashMap<>();
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(aFile.toFile()))
+        {
+            for (java.util.Enumeration<? extends java.util.zip.ZipEntry> e = zip.entries(); e
+                    .hasMoreElements();)
+            {
+                java.util.zip.ZipEntry entry = e.nextElement();
+                entries.put(entry.getName(), zip.getInputStream(entry).readAllBytes());
+            }
+        }
+        entries.put("ct/codetables.json", part);
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        com.fasterxml.jackson.databind.node.ObjectNode manifest = (com.fasterxml.jackson.databind.node.ObjectNode) mapper
+                .readTree(entries.get("manifest.json"));
+        ((com.fasterxml.jackson.databind.node.ObjectNode) manifest.get("partHashes"))
+                .put("ct/codetables.json", sha256(part));
+        entries.put("manifest.json", mapper.writeValueAsBytes(manifest));
+        try (java.io.OutputStream out = java.nio.file.Files.newOutputStream(aFile);
+                java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out))
+        {
+            for (java.util.Map.Entry<String, byte[]> entry : entries.entrySet())
+            {
+                zip.putNextEntry(new java.util.zip.ZipEntry(entry.getKey()));
+                zip.write(entry.getValue());
+                zip.closeEntry();
+            }
+        }
+    }
+
+
+    private static String sha256(byte[] aBytes)
+    {
+        try
+        {
+            return java.util.HexFormat.of()
+                    .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(aBytes));
+        }
+        catch (java.security.NoSuchAlgorithmException e)
+        {
+            throw new IllegalStateException(e);
+        }
+    }
+
+
+    /**
      * The same store with the SEX codelist in each of {@code aCtPackages} (all published) instead
      * of the one {@link #CT_PACKAGE} — for orderings across CT packages and standards.
      */

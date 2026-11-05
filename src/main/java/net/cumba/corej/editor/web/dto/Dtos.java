@@ -91,7 +91,8 @@ public final class Dtos
                     + " (e.g. 'seeding (API)…', 'seed failed (API): …', 'incomplete (API): …');"
                     + " empty when there is nothing to say") String seedStatus,
             @Schema(description = "the open store's codetables part (G-350):"
-                    + " SEEDED, NOT_SEEDED (re-seed with editor.store.seed.codetables-dir),"
+                    + " SEEDED, NOT_SEEDED (no part: re-seed with editor.store.seed.codetables-dir;"
+                    + " or a part a newer build wrote, left alone - the start-up log names it),"
                     + " OUTDATED (an older reader wrote it: re-seed) or UNKNOWN without a store",
                     allowableValues =
                     {

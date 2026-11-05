@@ -92,13 +92,16 @@ public final class EngineStore implements AutoCloseable
      *            path
      * @param codetables
      *            the open store's codetables part (G-350 V1): {@code SEEDED}, {@code NOT_SEEDED}
-     *            (re-seed with {@code editor.store.seed.codetables-dir}), {@code OUTDATED} (an
-     *            older reader wrote it: re-seed), or {@link #UNKNOWN} without a store
+     *            (no part: re-seed with {@code editor.store.seed.codetables-dir}; or a part a newer
+     *            build wrote, left alone — {@code PLAN-engine-corpus-unowned-gaps} UG-4),
+     *            {@code OUTDATED} (an older reader wrote it: re-seed), or {@link #UNKNOWN} without
+     *            a store
      * @param codetableEditions
      *            the seeded editions, {@code <ID>@<yyyy-MM-dd>} by id then date; empty unless
      *            seeded or outdated
      * @param codetableReaderRevision
-     *            the reader revision that wrote the part, 0 without one
+     *            the reader revision that wrote the part (a newer build's too, UG-4), 0 without one
+     *            — internal: not on the wire
      */
     public record Status(boolean available, int formatVersion, String reason, boolean seeding,
             String seedStatus, String codetables, List<String> codetableEditions,
@@ -349,9 +352,10 @@ public final class EngineStore implements AutoCloseable
         List<String> editions = codetables instanceof StoredCodetables.Seeded seeded
                 ? seeded.editions().stream().map(e -> e.id() + "@" + e.edition()).toList()
                 : List.of();
+        // UG-4 (U-25): a part a newer build wrote names its revision too, not only a bound one
         int revision = codetables instanceof StoredCodetables.Seeded seeded
                 ? seeded.readerRevision()
-                : 0;
+                : codetables.newerReaderRevision().orElse(0);
         return new Status(true, open.manifest().formatVersion(), s.reason(), s.seeding(),
                 s.seedStatus(), codetables.state().name(), editions, revision);
     }
