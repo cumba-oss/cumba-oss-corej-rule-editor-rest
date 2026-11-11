@@ -235,7 +235,8 @@ public record Analysis(String coreId, boolean loaded, boolean parked, List<Diagn
      * @param role
      *            the role
      * @param codelists
-     *            the codelist ids / submission values
+     *            the codelists, each {@code <submission value> (<C-code>)} where the store pairs
+     *            them, else the bare id or submission value
      * @param datasets
      *            the in-scope datasets (or classes, for a class-level variable) declaring it
      * @param products

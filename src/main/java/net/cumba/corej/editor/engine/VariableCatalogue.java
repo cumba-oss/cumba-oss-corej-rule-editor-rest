@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.SequencedMap;
 import java.util.SequencedSet;
 import java.util.Set;
 import net.cumba.cdisc.metadata.store.MetadataStore;
@@ -27,6 +28,13 @@ import org.jspecify.annotations.Nullable;
  * tooltips (PLAN-rule-editor §5.4, O6). Which datasets are in scope is the engine's judgement
  * ({@code RuleInsight.scopeUniverse}); this class only reads the details of what it admitted, so
  * the catalogue can never admit a variable the engine's universe does not name.
+ * <p>
+ * A codelist is named by its submission value with its C-code beside it, {@code SEX (C66731)}
+ * (PLAN-feature-codelist-names-not-ccodes CN-C1): the store publishes a variable's submission
+ * values and ids as two lists in the same order, so a variable carrying both pairs them by
+ * position. An id that arrives alone (a model variable publishes ids only) takes the submission
+ * value another variable of the same catalogue paired it with; an id no variable pairs stays bare,
+ * and two lists of unequal length pair nothing — both are listed as they come.
  */
 final class VariableCatalogue
 {
@@ -73,14 +81,59 @@ final class VariableCatalogue
                 datasetNames.add(e.name);
             }
         }
+        // every pairing the catalogue's variables publish, first one wins
+        Map<String, String> pairs = new LinkedHashMap<>();
+        for (Entry e : entries.values())
+        {
+            e.codelistIds.forEach((id, sv) ->
+            {
+                if (sv != null)
+                {
+                    pairs.putIfAbsent(id, sv);
+                }
+            });
+        }
         List<Analysis.Variable> out = new ArrayList<>(entries.size());
         for (Entry e : entries.values())
         {
             List<String> concrete = e.classLevel ? concreteOf(e.name, datasetNames, inScopeDatasets)
                     : List.of();
             out.add(new Analysis.Variable(e.name, e.label, e.type, e.core, e.role,
-                    new ArrayList<>(e.codelists), new ArrayList<>(e.datasets),
-                    new ArrayList<>(e.products), e.classLevel, concrete));
+                    codelists(e, pairs), new ArrayList<>(e.datasets), new ArrayList<>(e.products),
+                    e.classLevel, concrete));
+        }
+        return out;
+    }
+
+
+    /**
+     * The entry's codelists: each id as {@code <submission value> (<id>)} where the entry or,
+     * failing that, another variable of the catalogue pairs it, else the bare id; then every
+     * submission value no listed pair already names.
+     */
+    private static List<String> codelists(Entry aEntry, Map<String, String> aPairs)
+    {
+        List<String> out = new ArrayList<>();
+        Set<String> named = new LinkedHashSet<>();
+        aEntry.codelistIds.forEach((id, sv) ->
+        {
+            String value = sv != null ? sv : aPairs.get(id);
+            if (value == null)
+            {
+                out.add(id);
+            }
+            else
+            {
+                out.add(value + " (" + id + ")");
+                named.add(value);
+            }
+        });
+        for (String sv : aEntry.unpairedSubmissionValues)
+        {
+            if (!named.contains(sv))
+            {
+                out.add(sv);
+            }
         }
         return out;
     }
@@ -179,16 +232,39 @@ final class VariableCatalogue
         {
             e.role = aVariable.role();
         }
-        if (aVariable.codelistSubmissionValues() != null)
-        {
-            e.codelists.addAll(aVariable.codelistSubmissionValues());
-        }
-        if (aVariable.codelistIds() != null)
-        {
-            e.codelists.addAll(aVariable.codelistIds());
-        }
+        addCodelists(e, aVariable.codelistSubmissionValues(), aVariable.codelistIds());
         e.datasets.add(aDataset);
         e.products.add(aProduct);
+    }
+
+
+    /**
+     * Records a variable's codelists on its entry: the two lists pair by position when they are of
+     * equal length; otherwise the ids are recorded unpaired and the submission values apart.
+     */
+    private static void addCodelists(Entry aEntry, @Nullable List<String> aSubmissionValues,
+            @Nullable List<String> aIds)
+    {
+        List<String> ids = aIds == null ? List.of() : aIds;
+        List<String> svs = aSubmissionValues == null ? List.of() : aSubmissionValues;
+        boolean paired = ids.size() == svs.size();
+        for (int i = 0; i < ids.size(); i++)
+        {
+            String id = ids.get(i);
+            String sv = paired ? svs.get(i) : null;
+            if (sv == null)
+            {
+                aEntry.codelistIds.putIfAbsent(id, null);
+            }
+            else if (aEntry.codelistIds.get(id) == null)
+            {
+                aEntry.codelistIds.put(id, sv);
+            }
+        }
+        if (!paired)
+        {
+            aEntry.unpairedSubmissionValues.addAll(svs);
+        }
     }
 
     private static final class Entry
@@ -210,7 +286,10 @@ final class VariableCatalogue
         @Nullable
         String role;
 
-        final SequencedSet<String> codelists = new LinkedHashSet<>();
+        /** Codelist id to the submission value it pairs with, {@code null} while unpaired. */
+        final SequencedMap<String, @Nullable String> codelistIds = new LinkedHashMap<>();
+
+        final SequencedSet<String> unpairedSubmissionValues = new LinkedHashSet<>();
 
         final SequencedSet<String> datasets = new LinkedHashSet<>();
 

@@ -2,6 +2,7 @@ package net.cumba.corej.editor.engine;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -195,7 +196,7 @@ class VariableCatalogueTest
                 variable("BDSV", "BDS Variable", "Num", "TOP", IG, false, List.of()),
                 // AE: its own, its class's (under the class name) and the model class's
                 new Analysis.Variable("AETERM", "Reported Term", "Char", "Req", "Topic",
-                        List.of("TERMS", "C1"), List.of("AE"), List.of(IG), false, List.of()),
+                        List.of("TERMS (C1)"), List.of("AE"), List.of(IG), false, List.of()),
                 variable("--CLS", "Class Variable", "Char", "Events", IG, true, List.of()),
                 variable("--TERM", "Reported Term (model)", "Char", "Events", MODEL, true,
                         List.of("AETERM")),
@@ -211,6 +212,47 @@ class VariableCatalogueTest
                 new Analysis.Variable("--ONLY", null, null, null, null, List.of(), List.of(),
                         List.of(), true, List.of())),
                 catalogue);
+    }
+
+
+    /**
+     * The codelists by their submission value with the C-code beside it
+     * (PLAN-feature-codelist-names- not-ccodes CN-C1, test 11a): a variable carrying both lists
+     * pairs them by position; an id that arrives without its submission value takes the one another
+     * variable of the same catalogue paired it with, and is never listed a second time unpaired; an
+     * id no variable pairs stays bare, and so do lists of unequal length (no pairing can be read
+     * from them).
+     */
+    @Test
+    void codelistsAreNamedBySubmissionValueWithTheCCodeBeside()
+    {
+        StoredVariable sex = StoredVariable.builder().name("SEX").label("Sex")
+                .codelistSubmissionValues(List.of("SEX", "SEXPOP"))
+                .codelistIds(List.of("C66731", "C66732")).build();
+        // the model's DM variable of the same name: the id alone
+        StoredVariable modelSex = StoredVariable.builder().name("SEX").label("Sex (model)")
+                .codelistIds(List.of("C66731")).build();
+        // a class variable: one id paired elsewhere, one no variable pairs
+        StoredVariable occur = StoredVariable.builder().name("--OCCUR").label("Occurrence")
+                .codelistIds(List.of("C66732", "C99999")).build();
+        // unequal lengths: nothing pairs, the ids listed bare, then the submission values
+        StoredVariable odd = StoredVariable.builder().name("ODD").label("Odd")
+                .codelistSubmissionValues(List.of("AAA", "BBB")).codelistIds(List.of("C5")).build();
+        StoredProduct ig = product(IG, "/mdr/model/1-0",
+                List.of(cls("Special", List.of(occur), dataset("DM", null, sex, odd))), List.of(),
+                List.of());
+        StoredProduct model = product(MODEL, null, List.of(cls("Special", List.of(modelSex))),
+                List.of(), List.of());
+        ScopeUniverse universe = new ScopeUniverse(List.of(in(IG, "DM")), List.of(), List.of());
+        Map<String, List<String>> codelists = new LinkedHashMap<>();
+        for (Analysis.Variable v : VariableCatalogue
+                .build(new MapStore(Map.of(IG, ig, MODEL, model)), universe))
+        {
+            codelists.put(v.name(), v.codelists());
+        }
+        assertEquals(Map.of("SEX", List.of("SEX (C66731)", "SEXPOP (C66732)"), "ODD",
+                List.of("C5", "AAA", "BBB"), "--OCCUR", List.of("SEXPOP (C66732)", "C99999")),
+                codelists);
     }
 
 
