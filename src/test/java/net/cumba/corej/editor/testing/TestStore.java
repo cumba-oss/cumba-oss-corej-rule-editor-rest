@@ -15,6 +15,8 @@ import net.cumba.cdisc.metadata.store.StoredProduct;
 import net.cumba.cdisc.metadata.store.StoredTerm;
 import net.cumba.cdisc.metadata.store.StoredVariable;
 import net.cumba.cdisc.metadata.store.StoredVariableSet;
+import net.cumba.corej.editor.engine.StoreErrataProvenance;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A miniature metadata store at the engine's format, written with the engine's own writer: SDTMIG
@@ -73,15 +75,31 @@ public final class TestStore
 
     /**
      * The same store with {@code aRef} as its provenance reference — tells two seeds apart
-     * ({@code manifest().provenance().get(0).ref()}).
+     * ({@code manifest().provenance().get(0).ref()}) — corrected under this build's errata
+     * register, as every seed records it (R-N19 N19-M1).
      */
     public static void write(Path aFile, String aRef) throws IOException
     {
-        new MetadataStoreWriter().addProduct(ig()).addProduct(model()).addProduct(adam())
-                .addCtPackage(ct()).publishedCtPackages(List.of(CT_PACKAGE))
+        writeUnderErrata(aFile, aRef, StoreErrataProvenance.current());
+    }
+
+
+    /**
+     * The same store recording {@code aErrata} as the errata register it was corrected under (the
+     * provenance line {@code errata-register} every seed appends), or none when {@code null}.
+     */
+    public static void writeUnderErrata(Path aFile, String aRef, @Nullable String aErrata)
+        throws IOException
+    {
+        MetadataStoreWriter writer = new MetadataStoreWriter().addProduct(ig()).addProduct(model())
+                .addProduct(adam()).addCtPackage(ct()).publishedCtPackages(List.of(CT_PACKAGE))
                 .productCatalogue(List.of(IG_KEY, MODEL_KEY, ADAM_KEY))
-                .addProvenance(new StoreProvenance("fixture", aRef, "2026-10-06T00:00:00Z"))
-                .write(aFile);
+                .addProvenance(new StoreProvenance("fixture", aRef, "2026-10-06T00:00:00Z"));
+        if (aErrata != null)
+        {
+            writer.addProvenance(new StoreProvenance("errata-register", aErrata, ""));
+        }
+        writer.write(aFile);
     }
 
 
@@ -93,6 +111,8 @@ public final class TestStore
                 .addCtPackage(ct()).publishedCtPackages(List.of(CT_PACKAGE))
                 .productCatalogue(List.of(IG_KEY, MODEL_KEY, ADAM_KEY))
                 .addProvenance(new StoreProvenance("fixture", "TestStore", "2026-10-06T00:00:00Z"))
+                .addProvenance(
+                        new StoreProvenance("errata-register", StoreErrataProvenance.current(), ""))
                 .codetables(aCodetables).write(aFile);
     }
 

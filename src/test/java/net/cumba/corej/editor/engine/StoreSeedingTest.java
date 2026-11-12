@@ -33,6 +33,11 @@ import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import net.cumba.cdisc.metadata.store.CodetableState;
+import net.cumba.cdisc.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.pickle.LocalPickleSource;
+import net.cumba.cdisc.metadata.store.seed.PickleStoreSeeder;
+import net.cumba.cdisc.metadata.store.seed.SeedFixtures;
+import net.cumba.cdisc.metadata.store.seed.StoreSeedOptions;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.config.EditorProperties.SeedType;
 import net.cumba.corej.editor.testing.TestStore;
@@ -358,6 +363,55 @@ class StoreSeedingTest
                 EngineStore.Condition.NOT_CONFIGURED, Optional.empty()).seed());
         assertFalse(StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.SEEDING,
                 Optional.empty()).seed());
+        // R-N19 N19-M1: the open store's errata register — another one (or none) re-seeds a store
+        // seeded from the configured source; this build's leaves it; a store mounted by hand,
+        // seeding off and a newer format stay alone whatever it records
+        String current = StoreErrataProvenance.current();
+        assertTrue(StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
+                Optional.of(pkl), null, CodetableState.NOT_SEEDED,
+                StoreSeeding.FolderFiles.NOT_COMPARED, OLD_ERRATA).seed());
+        assertTrue(
+                StoreSeeding
+                        .decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
+                                Optional.of(pkl), null, CodetableState.NOT_SEEDED,
+                                StoreSeeding.FolderFiles.NOT_COMPARED, StoreSeeding.NO_ERRATA)
+                        .seed());
+        assertFalse(StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
+                Optional.of(pkl), null, CodetableState.NOT_SEEDED,
+                StoreSeeding.FolderFiles.NOT_COMPARED, current).seed());
+        assertFalse(StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
+                Optional.empty(), null, CodetableState.NOT_SEEDED,
+                StoreSeeding.FolderFiles.NOT_COMPARED, OLD_ERRATA).seed());
+        assertFalse(StoreSeeding.decide(SeedType.NONE, "v1", p, EngineStore.Condition.OPEN,
+                Optional.of(pkl), null, CodetableState.NOT_SEEDED,
+                StoreSeeding.FolderFiles.NOT_COMPARED, OLD_ERRATA).seed());
+        assertFalse(StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p,
+                EngineStore.Condition.NEWER_FORMAT, Optional.of(pkl), null,
+                CodetableState.NOT_SEEDED, StoreSeeding.FolderFiles.NOT_COMPARED, OLD_ERRATA)
+                .seed());
+    }
+
+
+    /**
+     * The drift guard of {@link StoreErrataProvenance}: it reads the register digest the way the
+     * metadata store's seed records it, which the store does not expose. A store written by the
+     * REAL seeder (the store's own offline pickle fixtures) must read as current — else every start
+     * would re-seed it, in a loop.
+     */
+    @Test
+    void aStoreTheRealSeederWroteRecordsThisBuildsErrataRegister(@TempDir Path aDir)
+        throws IOException
+    {
+        Path pickles = Files.createDirectories(aDir.resolve("pkl"));
+        SeedFixtures.writePickleDir(pickles);
+        Path target = aDir.resolve("metadata-store.zip");
+        new PickleStoreSeeder(new LocalPickleSource(pickles)).seed(StoreSeedOptions.of(target));
+        try (MetadataStore seeded = MetadataStore.open(target))
+        {
+            assertEquals(StoreErrataProvenance.current(), StoreErrataProvenance.recorded(seeded));
+        }
+        assertTrue(StoreErrataProvenance.current().matches("sha256:[0-9a-f]{64}"),
+                StoreErrataProvenance.current());
     }
 
 
@@ -664,6 +718,133 @@ class StoreSeedingTest
                     appender.list.stream().map(ILoggingEvent::getFormattedMessage)
                             .anyMatch(("metadata store seed detail: " + DETAIL)::equals),
                     "the REPLACED line is logged");
+        }
+        finally
+        {
+            root.detachAppender(appender);
+        }
+    }
+
+    /** The errata register digest every store seeded before {@code ct.1} records. */
+    static final String OLD_ERRATA = "sha256:c675b7b64111dedf89bf6d47e3fc276a0dd083a7f16f95e895dd47ec20ba6ab1";
+
+    /** The formatted messages a start logs at {@code aLevel} or above. */
+    static List<String> logged(ListAppender<ILoggingEvent> aAppender,
+            ch.qos.logback.classic.Level aLevel)
+    {
+        return aAppender.list.stream().filter(e -> e.getLevel().isGreaterOrEqual(aLevel))
+                .map(ILoggingEvent::getFormattedMessage).toList();
+    }
+
+
+    /**
+     * R-N19 N19-M1 (ruling (b)): a store this instance seeded from the configured source, but
+     * corrected under another errata register than this build's — or under none — is re-seeded at
+     * start-up (one INFO line says why), so the build's corrections (ct.1 unquotes
+     * sendct-2018-12-21) reach it; the next start leaves the re-seeded store alone. Before the fix
+     * the editor skipped it for good ("seeded from the configured source").
+     */
+    @Test
+    void aStoreCorrectedUnderAnotherErrataRegisterIsReseededOnce(@TempDir Path aDir)
+        throws Exception
+    {
+        Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        root.addAppender(appender);
+        try
+        {
+            for (String errata : java.util.Arrays.asList(OLD_ERRATA, null))
+            {
+                Path file = aDir.resolve(errata == null ? "none.zip" : "old.zip");
+                TestStore.writeUnderErrata(file, "old", errata);
+                StoreSeeding.writeSidecar(file, new StoreSeeding.Sidecar("GITHUB_PKL", "v0.17.1",
+                        "2026-01-01T00:00:00Z", null));
+                FakeSource source = new FakeSource();
+                try (EngineStore store = new EngineStore(file))
+                {
+                    assertEquals("old", provenance(store));
+                    await(new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), source)
+                            .start());
+                    assertEquals("seeded GITHUB_PKL v0.17.1", provenance(store));
+                    assertEquals(StoreErrataProvenance.current(),
+                            StoreErrataProvenance.recorded(store.store().orElseThrow()));
+                }
+                String recorded = errata == null ? "none" : errata;
+                assertTrue(logged(appender, ch.qos.logback.classic.Level.INFO).stream()
+                        .anyMatch(m -> m.contains("the store was corrected under errata register "
+                                + recorded + ", this build's is " + StoreErrataProvenance.current()
+                                + ": re-seeded")),
+                        () -> logged(appender, ch.qos.logback.classic.Level.INFO).toString());
+                try (EngineStore store = new EngineStore(file))
+                {
+                    assertTrue(
+                            new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), source)
+                                    .start().isEmpty(),
+                            "re-seeded once, never in a loop");
+                }
+                assertEquals(1, source.calls.get());
+            }
+        }
+        finally
+        {
+            root.detachAppender(appender);
+        }
+    }
+
+
+    /**
+     * R-N19 N19-M1: a re-seed for this build's register that fails (an unreachable source, no API
+     * key) keeps the existing store serving and warns that it stays on the old register; a store
+     * mounted by hand is left alone with the same warning. Never a failed start.
+     */
+    @Test
+    void aStoreKeptOnAnotherErrataRegisterServesAndIsWarnedAbout(@TempDir Path aDir)
+        throws Exception
+    {
+        Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        root.addAppender(appender);
+        try
+        {
+            Path file = aDir.resolve("metadata-store.zip");
+            TestStore.writeUnderErrata(file, "old", OLD_ERRATA);
+            StoreSeeding.writeSidecar(file, new StoreSeeding.Sidecar("GITHUB_PKL", "v0.17.1",
+                    "2026-01-01T00:00:00Z", null));
+            StoreSeedSource offline = (aRequest, aStaging) ->
+            {
+                throw new IOException("github.com: network is unreachable");
+            };
+            try (EngineStore store = new EngineStore(file))
+            {
+                await(new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), offline)
+                        .start());
+                assertTrue(store.available(), "the existing store keeps serving");
+                assertEquals("old", provenance(store));
+            }
+            String warning = "the metadata store keeps errata register " + OLD_ERRATA
+                    + ": this build's register " + StoreErrataProvenance.current()
+                    + " is not applied to it";
+            assertEquals(1,
+                    logged(appender, ch.qos.logback.classic.Level.WARN).stream()
+                            .filter(m -> m.startsWith(warning)).count(),
+                    () -> logged(appender, ch.qos.logback.classic.Level.WARN).toString());
+            appender.list.clear();
+            Path byHand = aDir.resolve("mounted.zip");
+            TestStore.writeUnderErrata(byHand, "by hand", OLD_ERRATA);
+            try (EngineStore store = new EngineStore(byHand))
+            {
+                assertTrue(
+                        new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"),
+                                new FakeSource()).start().isEmpty(),
+                        "a store mounted by hand is left alone");
+                assertEquals("by hand", provenance(store));
+            }
+            assertEquals(1,
+                    logged(appender, ch.qos.logback.classic.Level.WARN).stream()
+                            .filter(m -> m.startsWith(warning)).count(),
+                    () -> logged(appender, ch.qos.logback.classic.Level.WARN).toString());
         }
         finally
         {

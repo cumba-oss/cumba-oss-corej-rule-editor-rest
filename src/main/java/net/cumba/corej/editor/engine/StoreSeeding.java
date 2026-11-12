@@ -47,8 +47,11 @@ import tools.jackson.databind.json.JsonMapper;
  * says so) from another type or tag than the configured one, or its last seed was INCOMPLETE (a
  * fetch failed) or never recorded (PENDING: the process died between the move and the record), or
  * the configured codetables folder is another one, or the same one whose recognised files (name and
- * SHA-256) differ from the ones the store's codetables part was read from (review REV-B M2). A
- * store written by a NEWER build is never replaced; a store of the current format without a sidecar
+ * SHA-256) differ from the ones the store's codetables part was read from (review REV-B M2), or the
+ * store was corrected under another errata register than this build's
+ * ({@link StoreErrataProvenance}, R-N19 N19-M1: a register change reaches a store only through a
+ * seed; a failed re-seed keeps the store and warns that it stays on the old register). A store
+ * written by a NEWER build is never replaced; a store of the current format without a sidecar
  * (mounted by hand) or one that is unreadable (a directory included) is left alone.
  * </p>
  *
@@ -183,6 +186,8 @@ public class StoreSeeding
         }
     }
 
+    /** The errata register of a store whose provenance records none (seeded before it existed). */
+    static final String NO_ERRATA = "none";
 
     /**
      * The configured codetables folder against the open store's part (review REV-B M2): the
@@ -366,6 +371,9 @@ public class StoreSeeding
 
     private volatile @Nullable CompletableFuture<Void> running;
 
+    /** The open store's errata register when it is not this build's, else {@code null}. */
+    private volatile @Nullable String staleErrata;
+
     /**
      * Creates the seeding over the injected store it fills, the {@code editor.store.seed} settings
      * and the seed source; nothing starts before {@link #onReady()}.
@@ -444,13 +452,16 @@ public class StoreSeeding
             LOG.warn("editor.store.seed.codetables-dir cannot be read ({}); its files are not"
                     + " compared with the store's codetables", unreadable.why());
         }
+        String errata = storeErrata();
+        staleErrata = StoreErrataProvenance.current().equals(errata) ? null : errata;
         Plan plan = decide(config.getType(), config.getPklTag(), target, condition,
                 target == null ? Optional.empty() : readSidecar(target), folder, part.state(),
-                folderFiles);
+                folderFiles, errata);
         LOG.info("metadata store seeding ({}, {}): {}", config.getType(), label(), plan.why());
         if (!plan.seed() || target == null)
         {
             lock.ifPresent(SeedLock::close);
+            warnIfStaleErrataKept();
             return Optional.empty();
         }
         String label = label();
@@ -459,6 +470,7 @@ public class StoreSeeding
             String why = lockProblem == null ? LOCK_HELD : lockProblem;
             LOG.warn("metadata store seeding ({}) not started: {}", label, why);
             failed(label, why);
+            warnIfStaleErrataKept();
             return Optional.empty();
         }
         SeedLock held = lock.get();
@@ -520,6 +532,36 @@ public class StoreSeeding
     }
 
 
+    /**
+     * The errata register the open store records ({@value #NO_ERRATA} for none); this build's when
+     * no store is open (nothing to compare).
+     */
+    private String storeErrata()
+    {
+        return store.store()
+                .map(s -> Objects.requireNonNullElse(StoreErrataProvenance.recorded(s), NO_ERRATA))
+                .orElseGet(StoreErrataProvenance::current);
+    }
+
+
+    /**
+     * R-N19 N19-M1: a store kept on another errata register than this build's — no seed decided (a
+     * store mounted by hand, seeding off), not started, failed (the source unreachable, no API key)
+     * or not published over it — still serves, and the log names the register it stays on. Never
+     * fails the start.
+     */
+    private void warnIfStaleErrataKept()
+    {
+        String stale = staleErrata;
+        if (stale != null)
+        {
+            LOG.warn("the metadata store keeps errata register {}: this build's register {} is not"
+                    + " applied to it until a seed replaces it (its corrections are missing until"
+                    + " then); the store serves as it is", stale, StoreErrataProvenance.current());
+        }
+    }
+
+
     /** The seed this instance started, if any (done or not). */
     public Optional<CompletableFuture<Void>> current()
     {
@@ -576,6 +618,29 @@ public class StoreSeeding
             EngineStore.Condition aCondition, Optional<Sidecar> aSidecar,
             @Nullable Path aCodetablesDir, CodetableState aCodetables, FolderFiles aFolderFiles)
     {
+        return decide(aType, aTag, aTarget, aCondition, aSidecar, aCodetablesDir, aCodetables,
+                aFolderFiles, StoreErrataProvenance.current());
+    }
+
+
+    /**
+     * The start-up decision with the open store's errata register (R-N19 N19-M1, ruling (b)): a
+     * store seeded from the configured source but corrected under another register than this
+     * build's — or under none — is re-seeded, so the build's corrections reach it (the editor has
+     * no refresh switch; without this a register change never reached an existing store). A store
+     * mounted by hand, or with seeding off, is still left alone ({@link #start} names its stale
+     * register).
+     *
+     * @param aStoreErrata
+     *            the register the open store records ({@link StoreErrataProvenance#recorded}),
+     *            {@value #NO_ERRATA} when it records none; this build's
+     *            ({@link StoreErrataProvenance#current}) when there is no open store to read
+     */
+    static Plan decide(SeedType aType, @Nullable String aTag, @Nullable Path aTarget,
+            EngineStore.Condition aCondition, Optional<Sidecar> aSidecar,
+            @Nullable Path aCodetablesDir, CodetableState aCodetables, FolderFiles aFolderFiles,
+            String aStoreErrata)
+    {
         if (aType == SeedType.NONE)
         {
             return Plan.skip("seeding is off (NONE)");
@@ -593,7 +658,8 @@ public class StoreSeeding
         case UNREADABLE -> Plan.skip("the store is unreadable; left alone (replace it by hand"
                 + " or delete it to have it seeded)");
         case OPEN -> aSidecar
-                .map(s -> decideOpen(s, aType, aTag, aCodetablesDir, aCodetables, aFolderFiles))
+                .map(s -> decideOpen(s, aType, aTag, aCodetablesDir, aCodetables, aFolderFiles,
+                        aStoreErrata))
                 .orElseGet(() -> Plan
                         .skip("the store has no seed record (mounted by hand); left alone"));
         case NOT_CONFIGURED, SEEDING, SEED_FAILED -> Plan
@@ -603,7 +669,8 @@ public class StoreSeeding
 
 
     private static Plan decideOpen(Sidecar aSidecar, SeedType aType, @Nullable String aTag,
-            @Nullable Path aCodetablesDir, CodetableState aCodetables, FolderFiles aFolderFiles)
+            @Nullable Path aCodetablesDir, CodetableState aCodetables, FolderFiles aFolderFiles,
+            String aStoreErrata)
     {
         if (aSidecar.isPending())
         {
@@ -636,6 +703,12 @@ public class StoreSeeding
         {
             return Plan.seed("the codetables folder's files differ from the ones the store was"
                     + " seeded from");
+        }
+        if (!StoreErrataProvenance.current().equals(aStoreErrata))
+        {
+            return Plan.seed("the store was corrected under errata register " + aStoreErrata
+                    + ", this build's is " + StoreErrataProvenance.current()
+                    + ": re-seeded so the build's corrections apply");
         }
         return Plan.skip("the store was seeded from the configured source");
     }
@@ -744,6 +817,7 @@ public class StoreSeeding
         long t0 = System.nanoTime();
         Path dir = aTarget.toAbsolutePath().getParent();
         Path staging = null;
+        boolean published = false;
         try
         {
             if (dir == null)
@@ -767,7 +841,7 @@ public class StoreSeeding
             }
             verify(staging);
             logOutcome(outcome, aTarget);
-            publish(aTarget, aLabel, tag, staging, outcome, t0);
+            published = publish(aTarget, aLabel, tag, staging, outcome, t0);
         }
         catch (OutOfMemoryError e)
         {
@@ -795,6 +869,10 @@ public class StoreSeeding
             if (staging != null)
             {
                 deleteQuietly(staging);
+            }
+            if (!published)
+            {
+                warnIfStaleErrataKept();
             }
         }
     }
@@ -826,8 +904,10 @@ public class StoreSeeding
      * Publishes a verified staging file (MED-1, MED-2): an incomplete one only when no store is
      * open; a PENDING record before the move, {@link EngineStore#reopen} right after it, the real
      * record last — its failure is a warning and a status note, never a storeless instance.
+     *
+     * @return whether the staged store replaced the configured file
      */
-    private void publish(Path aTarget, String aLabel, @Nullable String aTag, Path aStaging,
+    private boolean publish(Path aTarget, String aLabel, @Nullable String aTag, Path aStaging,
             StoreSeedSource.Outcome aOutcome, long aT0)
         throws IOException
     {
@@ -838,7 +918,7 @@ public class StoreSeeding
                     + " fetches failed; the open store was kept, retried at the next start";
             LOG.warn("metadata store {}", note);
             store.seedNote(note);
-            return;
+            return false;
         }
         String type = config.getType().name();
         String now = Instant.now().toString();
@@ -865,6 +945,7 @@ public class StoreSeeding
                     + ") but the seed record was not written (" + why
                     + "); re-seeded at the next start");
         }
+        return true;
     }
 
 

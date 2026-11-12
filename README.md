@@ -235,7 +235,12 @@ branch declares none): the SPA's engine-version banner compares the two (O13).
   format, or was seeded by this instance (its seed record `<store>.seed.json`: type, tag,
   seededAt, source, complete) from another type or tag than configured, incompletely (a fetch
   failed: published only when no store was open, re-seeded at the next start; over an open store
-  it is dropped) or never recorded (a PENDING record: the process died after the move). An OLDER
+  it is dropped) or never recorded (a PENDING record: the process died after the move), or when
+  the store was corrected under another errata register than this build's (its manifest's
+  `errata-register` provenance line, which every seed records; none counts as another — a register
+  change reaches a store only through a seed, R-N19 N19-M1). A store kept on another register — a
+  re-seed that fails (the source unreachable, no API key) or does not replace it, a store mounted by
+  hand, seeding `NONE` — keeps serving, and the start-up log WARNs the register it stays on. An OLDER
   format is re-seeded with or without a seed record; a NEWER format is never replaced; a store of
   the current format without a seed record is left alone (mounted by hand), and so is an
   unreadable one (a directory at the path included). One seed per store file: the seed holds
