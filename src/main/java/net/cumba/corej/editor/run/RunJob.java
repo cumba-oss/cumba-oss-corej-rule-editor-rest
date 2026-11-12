@@ -34,9 +34,11 @@ import org.jspecify.annotations.Nullable;
  *            the engine version printed in the report, or {@code null}
  * @param family
  *            the rule's family directory ({@code CDISC}, {@code FDA}, …), or {@code null}
- * @param packageReported
- *            per package of the authored check ({@code standard-version} key): the datasets the
- *            family's other rules in it report absent — empty unless the scenario carries
+ * @param packageReporters
+ *            per package of the authored check ({@code standard-version} key): the family's other
+ *            rules in it that report an absence, as their packaged nodes' JSON text — the rules,
+ *            not a flattened coverage, so the worker restricts them to the scenario's
+ *            {@code #use-case} as the corpus does (R-TX TX-R1); empty unless the scenario carries
  *            {@code #reported-absent} ({@link PackageCoverage})
  * @param packagingRoot
  *            the absolute directory the branch's packaging is materialised under, as a module base
@@ -50,18 +52,18 @@ public record RunJob(String checkYaml, @Nullable String docYaml,
         List<StandardRefJson> packageStandards, String cdtText, String scenarioFile,
         String sidecarRoot, @Nullable String dictionariesDir, @Nullable String storePath,
         @Nullable String engineVersion, @Nullable String family,
-        Map<String, List<String>> packageReported, @Nullable String packagingRoot)
+        Map<String, List<String>> packageReporters, @Nullable String packagingRoot)
 {
 
     public RunJob
     {
         packageStandards = List.copyOf(packageStandards);
         Map<String, List<String>> copy = new LinkedHashMap<>();
-        if (packageReported != null)
+        if (packageReporters != null)
         {
-            packageReported.forEach((k, v) -> copy.put(k, List.copyOf(v)));
+            packageReporters.forEach((k, v) -> copy.put(k, List.copyOf(v)));
         }
-        packageReported = Collections.unmodifiableMap(copy);
+        packageReporters = Collections.unmodifiableMap(copy);
     }
 
     /** A {@code StandardRef} on the wire ({@code id}, {@code role} as its wire name). */

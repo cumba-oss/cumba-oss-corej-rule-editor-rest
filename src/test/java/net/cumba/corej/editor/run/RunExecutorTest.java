@@ -12,9 +12,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
+import net.cumba.corej.authoring.AuthoredRuleAssembler;
 import net.cumba.corej.authoring.RuleDiagnostic;
 import net.cumba.corej.core.exec.RuleExecutionResult;
 import net.cumba.corej.core.exec.Violation;
@@ -79,7 +81,11 @@ class RunExecutorTest
     }
 
 
-    /** {@link #job} with the server-derived {@code #reported-absent} package coverage. */
+    /**
+     * {@link #job} with the server-derived {@code #reported-absent} package coverage: per package,
+     * the datasets an unscoped presence rule of it reports, each sent as the packaged node of such
+     * a rule ({@link #reporting}).
+     */
     static RunJob job(Path aRoot, String aCheck, String aCdt, @Nullable String aStore,
             Map<String, List<String>> aPackageReported)
         throws IOException
@@ -89,7 +95,26 @@ class RunExecutorTest
         Files.writeString(file, aCdt);
         return new RunJob(aCheck, null, STANDARDS, aCdt, file.toString(),
                 aRoot.resolve(CorpusLayout.SCENARIOS).toString(), null, aStore, "test-engine",
-                "CDISC", aPackageReported, null);
+                "CDISC", reporting(aPackageReported), null);
+    }
+
+
+    /**
+     * Per package, one presence rule per dataset ({@code not ds_exists("<DS>")}, unscoped), as the
+     * packaged node the server sends ({@link PackageCoverage#derive}) — assembled by the authoring
+     * assembler, the producer the server uses.
+     */
+    static Map<String, List<String>> reporting(Map<String, List<String>> aDatasets)
+    {
+        Map<String, List<String>> out = new java.util.LinkedHashMap<>();
+        aDatasets
+                .forEach((pkg, datasets) -> out.put(pkg,
+                        datasets.stream()
+                                .map(ds -> Objects.requireNonNull(AuthoredRuleAssembler.assemble(
+                                        RunServiceTest.presenceRule("CDISC-CG98" + ds, ds, "ALL"),
+                                        null, List.of()).packagedNode()).toString())
+                                .toList()));
+        return out;
     }
 
 

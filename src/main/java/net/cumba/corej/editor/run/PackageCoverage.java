@@ -1,7 +1,9 @@
 package net.cumba.corej.editor.run;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -12,6 +14,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import net.cumba.corej.authoring.AssembledRule;
 import net.cumba.corej.authoring.AuthoredRuleAssembler;
+import net.cumba.corej.core.RulePackageLoader;
 import net.cumba.corej.core.RulePackageManifest;
 import net.cumba.corej.core.model.Rule;
 import net.cumba.corej.editor.corpus.CorpusLayout;
@@ -33,14 +36,21 @@ import org.jspecify.annotations.Nullable;
  * <p>
  * The editor holds no assembled package, so the two halves split where the data is: the server
  * ({@link #derive}, with the branch) collects, per package the authored rule's {@code Standards}
- * name, the coverage of the family's <em>other</em> rules; the worker ({@link #refusal}, with the
- * buffer) selects the package as the corpus does ({@link ScenarioRuleSelector#packageKey}), adds
- * the buffer's own coverage and refuses through {@link ReportedAbsentCoverage#refusal}. Both
- * coverages are {@link ReportedAbsentCoverage#reportedDatasets}, the derivation the corpus runs.
+ * name, the family's <em>other</em> rules that report an absence — as their packaged nodes, so the
+ * rules travel and not a pre-flattened coverage; the worker ({@link #refusal}, with the buffer and
+ * the parsed scenario) selects the package as the corpus does
+ * ({@link ScenarioRuleSelector#packageKey}), loads those rules back, adds the buffer rule and
+ * refuses through {@link ReportedAbsentCoverage#refusal}. Both coverages are
+ * {@link ReportedAbsentCoverage#reportedDatasets(java.util.Collection, String)} under the
+ * scenario's {@code #use-case}, the derivation the corpus factory runs (R-TX TX-R1: a coverage
+ * flattened on the server could not be restricted to the scenario's use case, so a scenario the
+ * corpus refuses passed here).
  * </p>
  */
 final class PackageCoverage
 {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     /** The directive the server gates the corpus walk on (a scenario without it costs nothing). */
     static final String DIRECTIVE = "#reported-absent";
@@ -85,13 +95,17 @@ final class PackageCoverage
 
 
     /**
-     * Per package of the authored check: the datasets the family's other rules in that package
-     * report absent. The authored rule's own file is skipped — the buffer stands for it, and the
-     * worker adds the buffer's coverage. Only a check whose text names an {@code exists} call is
+     * Per package of the authored check: the family's other rules in that package that report an
+     * absence under some use case, as their packaged nodes' JSON text (the worker loads them back,
+     * {@link #reporters}). The authored rule's own file is skipped — the buffer stands for it, and
+     * the worker adds the buffer rule. Only a check whose text names an {@code exists} call is
      * assembled: a bare presence rule's whole Check is a {@code ds_exists} / {@code not ds_exists}
-     * call, so every other file cannot cover a dataset.
+     * call, so every other file cannot cover a dataset. A rule that reports nothing when no use
+     * case restricts the run reports nothing under any use case (the restriction only drops rules),
+     * so it does not travel.
      *
-     * @return package key → covered datasets, sorted; one entry per package of the authored check
+     * @return package key → its reporting rules' packaged nodes, in corpus listing order; one entry
+     *         per package of the authored check
      */
     static Map<String, List<String>> derive(CorpusSource aSource, PackageStandards aStandards,
             String aCheckPath, @Nullable JsonNode aCheck)
@@ -103,7 +117,7 @@ final class PackageCoverage
         {
             return Map.of();
         }
-        Map<String, List<Rule>> members = new LinkedHashMap<>();
+        Map<String, List<String>> members = new LinkedHashMap<>();
         for (String key : holding)
         {
             members.put(key, new ArrayList<>());
@@ -135,24 +149,53 @@ final class PackageCoverage
             AssembledRule assembled = AuthoredRuleAssembler.assemble(text, null,
                     aStandards.forCheck(aSource, check));
             Rule rule = assembled.rule();
-            if (rule == null || assembled.hasErrors() || assembled.parked())
+            JsonNode packaged = assembled.packagedNode();
+            if (rule == null || packaged == null || assembled.hasErrors() || assembled.parked()
+                    || ReportedAbsentCoverage.reportedDatasets(List.of(rule)).isEmpty())
             {
-                continue; // a rule that does not load or never runs reports nothing
+                continue; // a rule that does not load, never runs or reports no absence
             }
             for (String key : keys)
             {
-                List<Rule> pkg = members.get(key);
+                List<String> pkg = members.get(key);
                 if (pkg != null)
                 {
-                    pkg.add(rule);
+                    pkg.add(packaged.toString());
                 }
             }
         }
-        Map<String, List<String>> out = new LinkedHashMap<>();
-        for (Map.Entry<String, List<Rule>> e : members.entrySet())
+        return members;
+    }
+
+
+    /**
+     * The reporting rules {@link #derive} sent for a package, loaded back through the engine's
+     * loader as the authoring assembler loads them ({@link AuthoredRuleAssembler#packageJson}), one
+     * rule per package document so two files sharing a {@code Core.Id} cannot collapse.
+     *
+     * @param aPackagedNodes
+     *            the packaged nodes' JSON text
+     * @return the loaded rules, in order
+     * @throws IOException
+     *             when a node cannot be read back
+     */
+    static List<Rule> reporters(List<String> aPackagedNodes) throws IOException
+    {
+        List<Rule> out = new ArrayList<>(aPackagedNodes.size());
+        for (String text : aPackagedNodes)
         {
-            out.put(e.getKey(), List
-                    .copyOf(new TreeSet<>(ReportedAbsentCoverage.reportedDatasets(e.getValue()))));
+            JsonNode node = JSON.readTree(text);
+            JsonNode id = node.path("Core").path("Id");
+            String coreId = id.isTextual() ? id.asText() : "";
+            Map<String, Rule> loaded = RulePackageLoader
+                    .loadFromString(AuthoredRuleAssembler.packageJson(node, coreId, List.of()),
+                            System.Logger.Level.DEBUG)
+                    .getRules();
+            Rule rule = loaded == null ? null : loaded.get(coreId);
+            if (rule != null)
+            {
+                out.add(rule);
+            }
         }
         return out;
     }
@@ -160,9 +203,14 @@ final class PackageCoverage
 
     /**
      * The refusal the corpus factory would give the scenario, or {@code null}: the package the
-     * corpus selects for it, the server-derived coverage of that package's other rules plus the
-     * buffer rule's own (when the buffer is a member), judged by
+     * corpus selects for it, that package's other reporting rules (server-derived) plus the buffer
+     * rule (when the buffer is a member), their coverage restricted to the scenario's
+     * {@code #use-case} as the corpus factory restricts it, judged by
      * {@link ReportedAbsentCoverage#refusal}.
+     *
+     * @throws UncheckedIOException
+     *             when a server-derived rule cannot be read back (the server assembled it from a
+     *             rule that loaded, so this is a defect, not an authoring error)
      */
     static @Nullable String refusal(RunJob aJob, Rule aRule, RuleTestScenario aScenario)
     {
@@ -175,11 +223,22 @@ final class PackageCoverage
         Set<String> reported = new TreeSet<>();
         if (key != null)
         {
-            reported.addAll(aJob.packageReported().getOrDefault(key, List.of()));
+            List<Rule> pkg;
+            try
+            {
+                pkg = new ArrayList<>(
+                        reporters(aJob.packageReporters().getOrDefault(key, List.of())));
+            }
+            catch (IOException e)
+            {
+                throw new UncheckedIOException(
+                        "the '" + key + "' package's reporting rules cannot be read back", e);
+            }
             if (holding.contains(key))
             {
-                reported.addAll(ReportedAbsentCoverage.reportedDatasets(List.of(aRule)));
+                pkg.add(aRule);
             }
+            reported.addAll(ReportedAbsentCoverage.reportedDatasets(pkg, aScenario.getUseCase()));
         }
         String family = aJob.family() == null ? "unknown" : aJob.family().toLowerCase(Locale.ROOT);
         return ReportedAbsentCoverage.refusal(aScenario, reported,

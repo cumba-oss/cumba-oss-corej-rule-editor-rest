@@ -327,8 +327,10 @@ class RunServiceTest
         try
         {
             assertEquals("CDISC", prepared.job().family());
-            assertEquals(java.util.Map.of("sdtmig-3-4", List.of("TS")),
-                    prepared.job().packageReported());
+            // the rules travel, not a flattened coverage (R-TX TX-R1): only the unscoped presence
+            // rule of the package reports an absence, so only it is sent
+            assertEquals(java.util.Map.of("sdtmig-3-4", List.of("CDISC-CG9901")),
+                    coreIds(prepared.job().packageReporters()));
             RunReport r = RunExecutor.execute(prepared.job());
             assertEquals("OK", r.code(), r.detail());
         }
@@ -341,7 +343,73 @@ class RunServiceTest
                 RemoteRepo.CHECK_B_TEXT, null, RemoteRepo.SCENARIO_B_INVALID,
                 RemoteRepo.SCENARIO_B_INVALID_TEXT);
         RunService.deleteTree(plain.scratch());
-        assertEquals(java.util.Map.of(), plain.job().packageReported());
+        assertEquals(java.util.Map.of(), plain.job().packageReporters());
+    }
+
+
+    /** The {@code Core.Id} of every packaged node, per package. */
+    static java.util.Map<String, List<String>> coreIds(java.util.Map<String, List<String>> aNodes)
+        throws IOException
+    {
+        com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
+        java.util.Map<String, List<String>> out = new java.util.LinkedHashMap<>();
+        for (java.util.Map.Entry<String, List<String>> e : aNodes.entrySet())
+        {
+            List<String> ids = new java.util.ArrayList<>();
+            for (String node : e.getValue())
+            {
+                ids.add(json.readTree(node).path("Core").path("Id").asText());
+            }
+            out.put(e.getKey(), ids);
+        }
+        return out;
+    }
+
+
+    /**
+     * R-TX TX-R1: the corpus factory restricts a package's {@code #reported-absent} coverage to the
+     * scenario's {@code #use-case} (X-43); the editor must refuse what it refuses. The package's
+     * only TS reporter is scoped {@code Use_Case: NONCLIN}: an INDH scenario listing TS is refused,
+     * a NONCLIN one runs.
+     */
+    @Test
+    void aReportedAbsentCoverageIsRestrictedToTheScenariosUseCaseAsInTheCorpus() throws IOException
+    {
+        RunService runs = service("ws-coverage-uc", Duration.ofMinutes(2), 1, 1, 0);
+        MapSource source = corpus().put(CorpusLayout.checkPath("CDISC", "CDISC-CG9901"),
+                presenceRule("CDISC-CG9901", "TS", "ALL").replace("Check:\n",
+                        "  Use_Case: \"NONCLIN\"\nCheck:\n"));
+        String indh = RunExecutorTest.reportedAbsent("TS").replace("#reported-absent TS\n",
+                "#reported-absent TS\n#use-case INDH\n");
+        RunService.PreparedRun refused = runs.prepare(source, RemoteRepo.CHECK_B,
+                RemoteRepo.CHECK_B_TEXT, null, RemoteRepo.SCENARIO_B_INVALID, indh);
+        try
+        {
+            RunReport r = RunExecutor.execute(refused.job());
+            assertEquals(RunExecutor.REPORTED_ABSENT, r.code(), r.detail());
+            assertTrue(
+                    r.detail()
+                            .contains("declares #reported-absent [TS], but no rule of the"
+                                    + " cdisc family's 'sdtmig-3-4' package reports that absence"),
+                    r.detail());
+            assertTrue(r.detail().contains("the package reports []."), r.detail());
+        }
+        finally
+        {
+            RunService.deleteTree(refused.scratch());
+        }
+        RunService.PreparedRun covered = runs.prepare(source, RemoteRepo.CHECK_B,
+                RemoteRepo.CHECK_B_TEXT, null, RemoteRepo.SCENARIO_B_INVALID,
+                indh.replace("#use-case INDH", "#use-case NONCLIN"));
+        try
+        {
+            RunReport r = RunExecutor.execute(covered.job());
+            assertEquals("OK", r.code(), r.detail());
+        }
+        finally
+        {
+            RunService.deleteTree(covered.scratch());
+        }
     }
 
     /** The branch's packaging with the corpus's ADaMIG companion table (1.0, 1.1, 1.3). */

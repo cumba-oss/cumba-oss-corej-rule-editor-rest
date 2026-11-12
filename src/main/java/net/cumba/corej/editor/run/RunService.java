@@ -339,16 +339,17 @@ public final class RunService
                 refs.add(new RunJob.StandardRefJson(r.id(), r.role().wireName()));
             }
         }
-        // #reported-absent: the coverage of the packages the check names, from the branch's
-        // other rules — the worker judges it as the corpus factory does (PackageCoverage)
-        Map<String, List<String>> packageReported = aCdtText.contains(PackageCoverage.DIRECTIVE)
+        // #reported-absent: the reporting rules of the packages the check names, from the branch's
+        // other rules — the worker judges them under the scenario's use case as the corpus factory
+        // does (PackageCoverage)
+        Map<String, List<String>> packageReporters = aCdtText.contains(PackageCoverage.DIRECTIVE)
                 ? PackageCoverage.derive(aSource, standards, aCheckPath, check)
                 : Map.of();
         Path scratch = Files.createDirectories(runsRoot.resolve(UUID.randomUUID().toString()));
         try
         {
             return new PreparedRun(export(aSource, scratch, aCheckText, docs, refs, aScenarioPath,
-                    aCdtText, PackageCoverage.familyOf(aCheckPath), packageReported), scratch);
+                    aCdtText, PackageCoverage.familyOf(aCheckPath), packageReporters), scratch);
         }
         catch (IOException | RuntimeException e)
         {
@@ -360,7 +361,7 @@ public final class RunService
 
     private RunJob export(CorpusSource aSource, Path aScratch, String aCheckText,
             @Nullable String aDocs, List<RunJob.StandardRefJson> aRefs, String aScenarioPath,
-            String aCdtText, @Nullable String aFamily, Map<String, List<String>> aPackageReported)
+            String aCdtText, @Nullable String aFamily, Map<String, List<String>> aPackageReporters)
         throws IOException
     {
         String suiteDir = aScenarioPath.substring(0, aScenarioPath.lastIndexOf('/'));
@@ -416,7 +417,7 @@ public final class RunService
         return new RunJob(aCheckText, aDocs, aRefs, aCdtText, scenarioFile.toString(),
                 aScratch.resolve(CorpusLayout.SCENARIOS).toString(), dictionaries,
                 store.path().map(Path::toString).orElse(null), engineVersion, aFamily,
-                aPackageReported, aScratch.toString());
+                aPackageReporters, aScratch.toString());
     }
 
 
