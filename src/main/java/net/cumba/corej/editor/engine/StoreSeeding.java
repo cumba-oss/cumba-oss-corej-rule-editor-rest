@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.StoredCodetables;
+import net.cumba.cdisc.metadata.store.seed.StoreErrata;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.config.EditorProperties.SeedType;
@@ -48,11 +49,11 @@ import tools.jackson.databind.json.JsonMapper;
  * fetch failed) or never recorded (PENDING: the process died between the move and the record), or
  * the configured codetables folder is another one, or the same one whose recognised files (name and
  * SHA-256) differ from the ones the store's codetables part was read from (review REV-B M2), or the
- * store was corrected under another errata register than this build's
- * ({@link StoreErrataProvenance}, R-N19 N19-M1: a register change reaches a store only through a
- * seed; a failed re-seed keeps the store and warns that it stays on the old register). A store
- * written by a NEWER build is never replaced; a store of the current format without a sidecar
- * (mounted by hand) or one that is unreadable (a directory included) is left alone.
+ * store was corrected under another errata register than this build's ({@link StoreErrata}, R-N19
+ * N19-M1: a register change reaches a store only through a seed; a failed re-seed keeps the store
+ * and warns that it stays on the old register). A store written by a NEWER build is never replaced;
+ * a store of the current format without a sidecar (mounted by hand) or one that is unreadable (a
+ * directory included) is left alone.
  * </p>
  *
  * <p>
@@ -453,7 +454,7 @@ public class StoreSeeding
                     + " compared with the store's codetables", unreadable.why());
         }
         String errata = storeErrata();
-        staleErrata = StoreErrataProvenance.current().equals(errata) ? null : errata;
+        staleErrata = StoreErrata.shippedDigest().equals(errata) ? null : errata;
         Plan plan = decide(config.getType(), config.getPklTag(), target, condition,
                 target == null ? Optional.empty() : readSidecar(target), folder, part.state(),
                 folderFiles, errata);
@@ -539,8 +540,8 @@ public class StoreSeeding
     private String storeErrata()
     {
         return store.store()
-                .map(s -> Objects.requireNonNullElse(StoreErrataProvenance.recorded(s), NO_ERRATA))
-                .orElseGet(StoreErrataProvenance::current);
+                .map(s -> Objects.requireNonNullElse(StoreErrata.recordedDigest(s), NO_ERRATA))
+                .orElseGet(StoreErrata::shippedDigest);
     }
 
 
@@ -557,7 +558,7 @@ public class StoreSeeding
         {
             LOG.warn("the metadata store keeps errata register {}: this build's register {} is not"
                     + " applied to it until a seed replaces it (its corrections are missing until"
-                    + " then); the store serves as it is", stale, StoreErrataProvenance.current());
+                    + " then); the store serves as it is", stale, StoreErrata.shippedDigest());
         }
     }
 
@@ -619,7 +620,7 @@ public class StoreSeeding
             @Nullable Path aCodetablesDir, CodetableState aCodetables, FolderFiles aFolderFiles)
     {
         return decide(aType, aTag, aTarget, aCondition, aSidecar, aCodetablesDir, aCodetables,
-                aFolderFiles, StoreErrataProvenance.current());
+                aFolderFiles, StoreErrata.shippedDigest());
     }
 
 
@@ -632,9 +633,9 @@ public class StoreSeeding
      * register).
      *
      * @param aStoreErrata
-     *            the register the open store records ({@link StoreErrataProvenance#recorded}),
+     *            the register the open store records ({@link StoreErrata#recordedDigest}),
      *            {@value #NO_ERRATA} when it records none; this build's
-     *            ({@link StoreErrataProvenance#current}) when there is no open store to read
+     *            ({@link StoreErrata#shippedDigest}) when there is no open store to read
      */
     static Plan decide(SeedType aType, @Nullable String aTag, @Nullable Path aTarget,
             EngineStore.Condition aCondition, Optional<Sidecar> aSidecar,
@@ -704,10 +705,10 @@ public class StoreSeeding
             return Plan.seed("the codetables folder's files differ from the ones the store was"
                     + " seeded from");
         }
-        if (!StoreErrataProvenance.current().equals(aStoreErrata))
+        if (!StoreErrata.shippedDigest().equals(aStoreErrata))
         {
             return Plan.seed("the store was corrected under errata register " + aStoreErrata
-                    + ", this build's is " + StoreErrataProvenance.current()
+                    + ", this build's is " + StoreErrata.shippedDigest()
                     + ": re-seeded so the build's corrections apply");
         }
         return Plan.skip("the store was seeded from the configured source");

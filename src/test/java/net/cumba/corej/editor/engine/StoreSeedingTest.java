@@ -37,6 +37,7 @@ import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.pickle.LocalPickleSource;
 import net.cumba.cdisc.metadata.store.seed.PickleStoreSeeder;
 import net.cumba.cdisc.metadata.store.seed.SeedFixtures;
+import net.cumba.cdisc.metadata.store.seed.StoreErrata;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedOptions;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.config.EditorProperties.SeedType;
@@ -366,7 +367,7 @@ class StoreSeedingTest
         // R-N19 N19-M1: the open store's errata register — another one (or none) re-seeds a store
         // seeded from the configured source; this build's leaves it; a store mounted by hand,
         // seeding off and a newer format stay alone whatever it records
-        String current = StoreErrataProvenance.current();
+        String current = StoreErrata.shippedDigest();
         assertTrue(StoreSeeding.decide(SeedType.GITHUB_PKL, "v1", p, EngineStore.Condition.OPEN,
                 Optional.of(pkl), null, CodetableState.NOT_SEEDED,
                 StoreSeeding.FolderFiles.NOT_COMPARED, OLD_ERRATA).seed());
@@ -393,10 +394,10 @@ class StoreSeedingTest
 
 
     /**
-     * The drift guard of {@link StoreErrataProvenance}: it reads the register digest the way the
-     * metadata store's seed records it, which the store does not expose. A store written by the
-     * REAL seeder (the store's own offline pickle fixtures) must read as current — else every start
-     * would re-seed it, in a loop.
+     * The drift guard of the editor's errata comparison: {@link StoreSeeding} compares a store's
+     * recorded register with the metadata store's {@link StoreErrata#shippedDigest()}. A store
+     * written by the REAL seeder (the store's own offline pickle fixtures) must record exactly that
+     * digest and read as current — else every start would re-seed it, in a loop.
      */
     @Test
     void aStoreTheRealSeederWroteRecordsThisBuildsErrataRegister(@TempDir Path aDir)
@@ -408,10 +409,11 @@ class StoreSeedingTest
         new PickleStoreSeeder(new LocalPickleSource(pickles)).seed(StoreSeedOptions.of(target));
         try (MetadataStore seeded = MetadataStore.open(target))
         {
-            assertEquals(StoreErrataProvenance.current(), StoreErrataProvenance.recorded(seeded));
+            assertEquals(StoreErrata.shippedDigest(), StoreErrata.recordedDigest(seeded));
+            assertTrue(StoreErrata.isCurrent(seeded));
         }
-        assertTrue(StoreErrataProvenance.current().matches("sha256:[0-9a-f]{64}"),
-                StoreErrataProvenance.current());
+        assertTrue(StoreErrata.shippedDigest().matches("sha256:[0-9a-f]{64}"),
+                StoreErrata.shippedDigest());
     }
 
 
@@ -767,13 +769,13 @@ class StoreSeedingTest
                     await(new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), source)
                             .start());
                     assertEquals("seeded GITHUB_PKL v0.17.1", provenance(store));
-                    assertEquals(StoreErrataProvenance.current(),
-                            StoreErrataProvenance.recorded(store.store().orElseThrow()));
+                    assertEquals(StoreErrata.shippedDigest(),
+                            StoreErrata.recordedDigest(store.store().orElseThrow()));
                 }
                 String recorded = errata == null ? "none" : errata;
                 assertTrue(logged(appender, ch.qos.logback.classic.Level.INFO).stream()
                         .anyMatch(m -> m.contains("the store was corrected under errata register "
-                                + recorded + ", this build's is " + StoreErrataProvenance.current()
+                                + recorded + ", this build's is " + StoreErrata.shippedDigest()
                                 + ": re-seeded")),
                         () -> logged(appender, ch.qos.logback.classic.Level.INFO).toString());
                 try (EngineStore store = new EngineStore(file))
@@ -824,7 +826,7 @@ class StoreSeedingTest
                 assertEquals("old", provenance(store));
             }
             String warning = "the metadata store keeps errata register " + OLD_ERRATA
-                    + ": this build's register " + StoreErrataProvenance.current()
+                    + ": this build's register " + StoreErrata.shippedDigest()
                     + " is not applied to it";
             assertEquals(1,
                     logged(appender, ch.qos.logback.classic.Level.WARN).stream()

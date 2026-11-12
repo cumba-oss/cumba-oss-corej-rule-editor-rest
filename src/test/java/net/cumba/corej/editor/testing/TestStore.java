@@ -15,7 +15,7 @@ import net.cumba.cdisc.metadata.store.StoredProduct;
 import net.cumba.cdisc.metadata.store.StoredTerm;
 import net.cumba.cdisc.metadata.store.StoredVariable;
 import net.cumba.cdisc.metadata.store.StoredVariableSet;
-import net.cumba.corej.editor.engine.StoreErrataProvenance;
+import net.cumba.cdisc.metadata.store.seed.StoreErrata;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -80,7 +80,7 @@ public final class TestStore
      */
     public static void write(Path aFile, String aRef) throws IOException
     {
-        writeUnderErrata(aFile, aRef, StoreErrataProvenance.current());
+        writeUnderErrata(aFile, aRef, StoreErrata.shippedDigest());
     }
 
 
@@ -112,7 +112,7 @@ public final class TestStore
                 .productCatalogue(List.of(IG_KEY, MODEL_KEY, ADAM_KEY))
                 .addProvenance(new StoreProvenance("fixture", "TestStore", "2026-10-06T00:00:00Z"))
                 .addProvenance(
-                        new StoreProvenance("errata-register", StoreErrataProvenance.current(), ""))
+                        new StoreProvenance("errata-register", StoreErrata.shippedDigest(), ""))
                 .codetables(aCodetables).write(aFile);
     }
 
