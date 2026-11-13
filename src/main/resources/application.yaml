@@ -93,11 +93,14 @@ editor:
   cors:
     # The deployment shapes of §4.2: (1) the SPA bundled into this jar (-Pbundle-web) and (2) the
     # SPA behind a reverse proxy that forwards /api are SAME-ORIGIN and need nothing here. Only
-    # the two-apps-on-sibling-subdomains variant of (2) lists the SPA's origin(s) here — exact
-    # origins, credentials on — and then also sets server.servlet.session.cookie.domain to the
-    # site so the session cookie reaches both. Empty (default): no cross-origin request is
-    # answered. ⛔ A cross-SITE deployment is not supported (SameSite=Lax cookie, session-bound
-    # CSRF token).
+    # the split variant of (2) — the SPA and this API on sibling subdomains of one site, the SPA
+    # calling the API directly (its nginx image's API_BASE_URL, PLAN-rule-editor-split-origin.md)
+    # — lists the SPA's origin(s) here: exact origins, credentials on. ⛔ Set NO
+    # server.servlet.session.cookie.domain for it: only this API needs the session cookie, and
+    # the host-only cookie it sets rides on the SPA's credentialed same-site requests under
+    # SameSite=Lax; a cookie domain would send the cookie holding the forge token to every host of
+    # the site. Empty (default): no cross-origin request is answered. ⛔ A cross-SITE deployment
+    # is not supported (SameSite=Lax cookie, session-bound CSRF token).
     allowed-origins: []
   # The reverse proxies (addresses or CIDR blocks) this service believes forwarding headers from:
   # - X-Forwarded-For, when a per-client limit keys a request — logins, anonymous runs and

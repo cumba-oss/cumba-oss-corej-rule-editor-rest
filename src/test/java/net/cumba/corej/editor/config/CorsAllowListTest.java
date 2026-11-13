@@ -6,6 +6,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Locale;
 import net.cumba.corej.editor.HomeStaysCleanExtension;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -17,12 +19,14 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The CORS allow-list of PLAN-rule-editor §4.2 (phase 4): with {@code editor.cors.allowed-origins}
  * set, a listed origin's preflight and request are answered with credentials; an unlisted origin is
  * refused; and with the list EMPTY — the shipped default — no origin is ever allowed, which is what
- * the same-origin shapes rely on.
+ * the same-origin shapes rely on. And the CSRF header the API announces is one the policy allows
+ * (PLAN-rule-editor-split-origin.md SO4).
  */
 class CorsAllowListTest
 {
@@ -70,6 +74,42 @@ class CorsAllowListTest
                             "X-CSRF-TOKEN, Content-Type"));
             mvc.perform(get("/api/info").header("Origin", ALLOWED)).andExpect(status().isOk())
                     .andExpect(header().string("Access-Control-Allow-Origin", ALLOWED));
+        }
+
+
+        /**
+         * SO4 (PLAN-rule-editor-split-origin.md): the header {@code GET /api/session/csrf} tells
+         * the SPA to send the token in passes a listed origin's preflight. Both say
+         * {@code X-CSRF-TOKEN} today only because two defaults agree — the CSRF repository's header
+         * name and {@code SecurityConfig.corsConfigurationSource}'s allowed headers; if either
+         * moved alone, every mutating cross-origin call would fail its preflight and no other test
+         * would notice. The preflight is the browser's: lower-case names, no blanks.
+         */
+        @Test
+        void theAnnouncedCsrfHeaderPassesTheListedOriginsPreflight() throws Exception
+        {
+            String body = mvc.perform(get("/api/session/csrf").header("Origin", ALLOWED))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("Access-Control-Allow-Origin", ALLOWED)).andReturn()
+                    .getResponse().getContentAsString();
+            String headerName = JsonMapper.builder().build().readTree(body).path("headerName")
+                    .asString();
+            org.junit.jupiter.api.Assertions.assertFalse(headerName.isBlank(),
+                    "the API announces a CSRF header: " + body);
+            String requested = headerName.toLowerCase(Locale.ROOT) + ",content-type";
+            String allowed = mvc
+                    .perform(options("/api/session/login").header("Origin", ALLOWED)
+                            .header("Access-Control-Request-Method", "POST")
+                            .header("Access-Control-Request-Headers", requested))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("Access-Control-Allow-Origin", ALLOWED))
+                    .andExpect(header().string("Access-Control-Allow-Credentials", "true"))
+                    .andReturn().getResponse().getHeader("Access-Control-Allow-Headers");
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    allowed != null && Arrays.stream(allowed.split(","))
+                            .map(h -> h.trim().toLowerCase(Locale.ROOT))
+                            .anyMatch(headerName.toLowerCase(Locale.ROOT)::equals),
+                    "the preflight allows the announced " + headerName + ": " + allowed);
         }
 
 

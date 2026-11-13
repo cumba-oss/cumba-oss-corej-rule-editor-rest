@@ -19,10 +19,11 @@ to a directory **without** one.
 applies its `[properties]` with an unconditional `System.setProperty` and overwrites it.
 
 What belongs here: the bound repository and forge (`editor.repository.url`, `editor.forge.*`),
-the workspace root, the port, the session cookie's `domain` (sibling subdomains), the CORS
-allow-list (`editor.cors.allowed-origins`) and the reverse proxies whose `X-Forwarded-For` the
-per-client limits believe and whose `X-Forwarded-Proto` / `-Host` / `-Port` the CORS check believes
-(`editor.trusted-proxies`). ⚠ This bundle with its SPA behind a TLS-terminating proxy: list that
+the workspace root, the port, the CORS allow-list (`editor.cors.allowed-origins`: the SPA's origin
+when it runs on a sibling subdomain and calls this API directly — with **no** session cookie
+`domain`, the API's host-only cookie is all it needs) and the reverse proxies whose
+`X-Forwarded-For` the per-client limits believe and whose `X-Forwarded-Proto` / `-Host` / `-Port`
+the CORS check believes (`editor.trusted-proxies`). ⚠ This bundle with its SPA behind a TLS-terminating proxy: list that
 proxy there, or every login and save is refused `403 Invalid CORS request`; the proxy must
 overwrite `X-Forwarded-Proto`, keep `Host` (or set `X-Forwarded-Host`) and drop a client's
 `X-Forwarded-Host` / `-Port`. The packaged `application.yaml` documents every key.

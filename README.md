@@ -438,8 +438,12 @@ own. No corpus directory is shipped: the rules come from git, per user.
    available ones. API-only builds serve no `/brand/`.
 2. **Two apps behind a reverse proxy** — the SPA served as static files, `/api`, `/v3/api-docs`
    and `/swagger-ui*` forwarded here; the browser still sees one origin. The web repo's
-   `docker/nginx.conf` is the reference. Sibling subdomains of one site also work: list the SPA's
-   origin in `editor.cors.allowed-origins` and set `server.servlet.session.cookie.domain`.
+   `docker/nginx.conf` is the reference. Sibling subdomains of one site also work, the SPA calling
+   this API directly (its nginx image's `API_BASE_URL`, the web repo's `DOCKER.md`): list the SPA's
+   origin in `editor.cors.allowed-origins` and set **no** `server.servlet.session.cookie.domain` —
+   the API's host-only session cookie rides on the SPA's same-site credentialed requests
+   (`SameSite=Lax`), and a cookie domain would send the forge token's session to every host of the
+   site.
    ⛔ Cross-site is not supported (`SameSite=Lax` cookie, session-bound CSRF token).
 3. **`docker-compose.yml`** — `rule-editor-rest` (this `Dockerfile`, a multi-stage build FROM
    THE SOURCES: Maven inside the image, resolving from Maven Central — enough for a release; the

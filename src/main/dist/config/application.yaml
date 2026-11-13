@@ -17,9 +17,9 @@
 #        # proxy). Plain HTTP to anything but localhost is NOT supported; false is a
 #        # trial opt-out for a throw-away instance only (security review M3).
 #        secure: false
-#        # Two apps on sibling subdomains of ONE site (PLAN-rule-editor §4.2 shape 2):
-#        # the cookie's domain must cover both.
-#        domain: example.org
+#        # ⛔ No `domain`, also with the SPA on a sibling subdomain (cors below): the
+#        # host-only cookie of this API is all the SPA needs (SameSite=Lax, same site),
+#        # and a domain would send the forge token's session cookie to every host of it.
 
 # ⭐ THE INSTALLATION: one instance serves ONE repository on ONE forge.
 #editor:
@@ -30,9 +30,12 @@
 #    api-url: https://forge.example.org/api/v1
 #  workspace-root: /var/lib/rule-editor/workspaces
 #  cors:
-#    # Only for the two-apps-on-sibling-subdomains shape. Empty (the default) means no
-#    # cross-origin request is answered — the bundled SPA and the reverse-proxy shape
-#    # are same-origin and need nothing here. A cross-SITE origin cannot work (§4.2).
+#    # Only for the split shape: the SPA on a sibling subdomain of ONE site, calling
+#    # this API directly (its nginx image's API_BASE_URL names this API's origin;
+#    # PLAN-rule-editor-split-origin.md). List the SPA's origin; set no cookie domain.
+#    # Empty (the default) means no cross-origin request is answered — the bundled SPA
+#    # and the reverse-proxy shape are same-origin and need nothing here. A cross-SITE
+#    # origin cannot work (§4.2).
 #    allowed-origins:
 #      - https://rule-editor.example.org
 #  # Behind a reverse proxy: the address (or CIDR block) of the proxy that talks to
