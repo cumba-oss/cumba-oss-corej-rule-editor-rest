@@ -161,6 +161,74 @@ class ForwardedHeadersTest
     }
 
 
+    /**
+     * The login through the SPA's nginx, which sends the UPSTREAM's own name as {@code Host}
+     * ({@code proxy_set_header Host $proxy_host}, PLAN-oss-deploy-compose §2.3) and the browser's
+     * host, port included, as {@code X-Forwarded-Host}.
+     */
+    static MockHttpServletRequestBuilder loginThroughTheSpasNginx(String aPeer, String aUpstream,
+            String aBrowserHost, String aScheme)
+    {
+        return fromPeer(post("/api/session/login"), aPeer).header("Host", aUpstream)
+                .header("X-Forwarded-Host", aBrowserHost).header("X-Forwarded-Proto", aScheme)
+                .header("Origin", aScheme + "://" + aBrowserHost)
+                .contentType(MediaType.APPLICATION_JSON).content(LOGIN_BODY);
+    }
+
+
+    /** {@code GET /api/info} as the SPA's nginx hands it on (see above), from {@link #PROXY}. */
+    static MockHttpServletRequest infoThroughTheSpasNginx(String aUpstream, String aBrowserHost,
+            String aScheme)
+    {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/info");
+        request.setRemoteAddr(PROXY);
+        request.addHeader("Host", aUpstream);
+        request.addHeader("X-Forwarded-Host", aBrowserHost);
+        request.addHeader("X-Forwarded-Proto", aScheme);
+        return request;
+    }
+
+
+    @Test
+    void throughTheSpasNginxTheBrowsersHostComesFromXForwardedHost() throws Exception
+    {
+        // ⑤ PLAN-oss-deploy-compose §2.3: the nginx sends Host $proxy_host so that a REST-side
+        // proxy routes it to a named site; the browser's origin travels in X-Forwarded-Host.
+        // The same compose, plain http://localhost:8080: Host is the rest service's own name.
+        MvcResult local = mvc.perform(
+                loginThroughTheSpasNginx(PROXY, "rule-editor-rest:8081", "localhost:8080", "http"))
+                .andReturn();
+        assertNotEquals(CORS_REFUSAL, local.getResponse().getContentAsString(),
+                "refused as a cross-origin request: " + local.getResponse().getStatus());
+        assertEquals("CSRF", code(local), local.getResponse().getContentAsString());
+        assertEquals("http://localhost:8080/api/info",
+                filtered(infoThroughTheSpasNginx("rule-editor-rest:8081", "localhost:8080", "http"))
+                        .getRequestURL().toString());
+        // The REST app on another host behind its own TLS proxy: Host names the API's site and
+        // port; with a forwarded host present Host's port is NEVER read (the scheme's default
+        // applies), so the browser's https://editor.example.com is port 443, not 8443.
+        HttpServletRequest remote = filtered(
+                infoThroughTheSpasNginx("api.example.com:8443", "editor.example.com", "https"));
+        assertEquals("editor.example.com", remote.getServerName());
+        assertEquals(443, remote.getServerPort());
+        assertEquals("https://editor.example.com/api/info", remote.getRequestURL().toString());
+        MvcResult tls = mvc.perform(loginThroughTheSpasNginx(PROXY, "api.example.com:8443",
+                "editor.example.com", "https")).andReturn();
+        assertEquals("CSRF", code(tls), tls.getResponse().getContentAsString());
+    }
+
+
+    @Test
+    void anUntrustedSpaNginxSendingTheUpstreamsHostIsCrossOrigin() throws Exception
+    {
+        // ⑥ the consequence of Host $proxy_host: an nginx missing from editor.trusted-proxies now
+        // yields Host rule-editor-rest:8081 against Origin http://localhost:8080 even over plain
+        // HTTP — every two-apps shape must trust it (DOCKER.md)
+        assertCorsRefused(mvc.perform(loginThroughTheSpasNginx(STRANGER, "rule-editor-rest:8081",
+                "localhost:8080", "http")).andReturn());
+    }
+
+
     @Test
     void forwardedAndTheOtherHeadersAreNeverRead() throws Exception
     {

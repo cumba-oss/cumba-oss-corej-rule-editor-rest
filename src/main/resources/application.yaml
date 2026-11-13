@@ -111,7 +111,12 @@ editor:
   #   proxy itself with the SPA bundled into this jar. Forwarded, X-Forwarded-Prefix and
   #   X-Forwarded-Ssl are never read. That proxy must OVERWRITE X-Forwarded-Proto, keep Host (or
   #   set X-Forwarded-Host) and DROP a client's X-Forwarded-Host / -Port: what it passes on is
-  #   believed.
+  #   believed. A one-hop rule: with the REST app on another host (cumba-oss-corej-deploy,
+  #   rule-editor/compose.remote-rest.yaml) the peer is that host's TLS proxy, whose client — the
+  #   SPA's nginx — is a trusted hop that already applied it on the browser's side, so that proxy
+  #   passes the nginx's X-Forwarded-* on unchanged. The SPA's nginx sends this service's own
+  #   name as Host and the browser's host as X-Forwarded-Host, so it must be listed in EVERY
+  #   two-apps shape, plain http://localhost included.
   # Trust only the proxies' own addresses: a client inside a trusted block cannot be told from a
   # proxy and could forge X-Forwarded-For for a fresh key per request. docker-compose.yml pins
   # its network's subnet and trusts exactly that block.
