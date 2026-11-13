@@ -46,8 +46,10 @@ import org.springframework.web.util.UriComponents;
  * claim — the remote address, a fresh rate-limit bucket per request (security review M4).</li>
  * <li>The values are Spring's {@code ForwardedHeaderUtils} reading of those three headers, with one
  * correction: with neither a forwarded host nor a forwarded port, an explicit port in {@code Host}
- * is kept ({@code http://localhost:8080} through the SPA's nginx, a TLS proxy on {@code :8443}),
- * where Spring drops it on {@code X-Forwarded-Proto}.</li>
+ * is kept (a TLS proxy on {@code :8443} that keeps {@code Host} and forwards only the scheme),
+ * where Spring drops it on {@code X-Forwarded-Proto}. The SPA's nginx sends the upstream's own name
+ * as {@code Host} and the browser's host, port included, as {@code X-Forwarded-Host}
+ * (PLAN-oss-deploy-compose §2.3): there host and port come from the forwarded host.</li>
  * <li>Forwarded values from a trusted proxy that do not parse (a port that is no number or out of
  * range) answer {@code 400 BAD_REQUEST}, as Spring's own filter does.</li>
  * </ul>
@@ -181,9 +183,10 @@ public class TrustedForwardedHeadersFilter extends OncePerRequestFilter
                     && !StringUtils.hasText(aForwarded.getFirst(FORWARDED_PORT)))
             {
                 // ForwardedHeaderUtils drops the port on X-Forwarded-Proto: it takes Host for the
-                // proxy's own listener. Here Host is the BROWSER's (the SPA's nginx forwards
-                // $http_host, a TLS proxy keeps it), so its explicit port is the browser's port:
-                // http://localhost:8080 stays :8080, https://host:8443 stays :8443
+                // proxy's own listener. With no forwarded host or port, Host is the BROWSER's (a
+                // TLS proxy that keeps it and forwards only the scheme; the SPA's nginx sends
+                // X-Forwarded-Host instead), so its explicit port is the browser's port:
+                // https://host:8443 stays :8443
                 p = explicitPort(aRequest.getHeader(HttpHeaders.HOST));
             }
             if (p == -1)
