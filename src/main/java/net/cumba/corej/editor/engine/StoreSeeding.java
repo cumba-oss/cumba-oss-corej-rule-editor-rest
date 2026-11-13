@@ -12,11 +12,14 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
@@ -24,7 +27,9 @@ import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.StoredCodetables;
 import net.cumba.cdisc.metadata.store.seed.StoreErrata;
+import net.cumba.cdisc.metadata.store.seed.StoreSupplements;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
+import net.cumba.cdisc.metadata.store.standards.StoreCatalogue;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.config.EditorProperties.SeedType;
 import org.jspecify.annotations.Nullable;
@@ -72,7 +77,10 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>
  * An INCOMPLETE seed (the source failed delivering a product or CT package, MED-1) is published
  * only when no store is open (better than nothing), recorded {@code "complete": false} so the next
- * start re-seeds; over an open store it is dropped and the old store kept.
+ * start re-seeds; over an open store it is dropped and the old store kept. A COMPLETE seed is
+ * published whatever it drops; when it no longer holds some of the open store's products (the
+ * configured source offers fewer), a WARN names them and the seed status on {@code /api/info}
+ * carries the same note (SL-C13).
  * </p>
  *
  * <p>
@@ -840,9 +848,9 @@ public class StoreSeeding
             {
                 throw new IOException("the seed source yielded no metadata");
             }
-            verify(staging);
+            Set<String> stagedProducts = verify(staging);
             logOutcome(outcome, aTarget);
-            published = publish(aTarget, aLabel, tag, staging, outcome, t0);
+            published = publish(aTarget, aLabel, tag, staging, outcome, stagedProducts, t0);
         }
         catch (OutOfMemoryError e)
         {
@@ -904,12 +912,19 @@ public class StoreSeeding
     /**
      * Publishes a verified staging file (MED-1, MED-2): an incomplete one only when no store is
      * open; a PENDING record before the move, {@link EngineStore#reopen} right after it, the real
-     * record last — its failure is a warning and a status note, never a storeless instance.
+     * record last — its failure is a warning and a status note, never a storeless instance. A
+     * complete seed that no longer holds some of the open store's products is published as before,
+     * with a WARN naming them and a note in the seed status {@code /api/info} shows (SL-C13, owner
+     * 2026-11-13: the service does what its configuration says, and says what it dropped). The note
+     * travels in the status {@link EngineStore#reopen} sets, because {@code reopen} replaces any
+     * earlier seed note.
      *
+     * @param aStagedProducts
+     *            the staged store's products ({@link #verify})
      * @return whether the staged store replaced the configured file
      */
     private boolean publish(Path aTarget, String aLabel, @Nullable String aTag, Path aStaging,
-            StoreSeedSource.Outcome aOutcome, long aT0)
+            StoreSeedSource.Outcome aOutcome, Set<String> aStagedProducts, long aT0)
         throws IOException
     {
         int failures = aOutcome.fetchFailures().size();
@@ -921,6 +936,11 @@ public class StoreSeeding
             store.seedNote(note);
             return false;
         }
+        // Read before the move: the open store is the one the staged store replaces.
+        Optional<MetadataStore> open = store.store();
+        int held = open.map(StoreSeeding::heldProducts).map(Set::size).orElse(0);
+        List<String> dropped = open.map(o -> noLongerHeld(heldProducts(o), aStagedProducts))
+                .orElse(List.of());
         String type = config.getType().name();
         String now = Instant.now().toString();
         writeSidecar(aTarget, Sidecar.pending(type, aTag, now));
@@ -928,6 +948,13 @@ public class StoreSeeding
         String status = aOutcome.complete() ? ""
                 : "incomplete (" + aLabel + "): " + failures
                         + " fetches failed; re-seeded at the next start";
+        if (!dropped.isEmpty())
+        {
+            String loss = "published (" + aLabel + ") without " + dropped.size() + " of the " + held
+                    + " products the previous store held: " + dropped;
+            LOG.warn("metadata store {}", scrub(loss, aTarget));
+            status = (status.isEmpty() ? "" : status + "; ") + loss;
+        }
         store.reopen(status);
         LOG.info("metadata store seeded ({}) in {} s: {}", aLabel,
                 (System.nanoTime() - aT0) / 1_000_000_000L, scrub(aOutcome.summary(), aTarget));
@@ -950,12 +977,39 @@ public class StoreSeeding
     }
 
 
-    /** Opens the staged file: only a store the engine reads replaces anything. */
-    @SuppressWarnings("PMD.CloseResource") // closed right here
-    static void verify(Path aStaging) throws IOException
+    /**
+     * Opens the staged file: only a store the engine reads replaces anything. Returns the products
+     * it holds ({@link #heldProducts}) while it is open, so the publish needs no third load of a
+     * store (SL-C13; the seed has an out-of-memory branch).
+     */
+    static Set<String> verify(Path aStaging) throws IOException
     {
-        MetadataStore staged = MetadataStore.open(aStaging);
-        staged.close();
+        try (MetadataStore staged = MetadataStore.open(aStaging))
+        {
+            return heldProducts(staged);
+        }
+    }
+
+
+    /**
+     * The products a store holds, as the other seed surfaces count them: its catalogue's products,
+     * the seed supplements aside (they complete a store, they are not one).
+     */
+    static Set<String> heldProducts(MetadataStore aStore)
+    {
+        Set<String> supplements = StoreSupplements.shippedKeys();
+        Set<String> held = new TreeSet<>(new StoreCatalogue(aStore).heldProducts());
+        held.removeAll(supplements);
+        return held;
+    }
+
+
+    /** The products {@code aHeld} has and {@code aStaged} lacks, sorted. */
+    static List<String> noLongerHeld(Set<String> aHeld, Set<String> aStaged)
+    {
+        Set<String> dropped = new TreeSet<>(aHeld);
+        dropped.removeAll(aStaged);
+        return List.copyOf(dropped);
     }
 
 

@@ -235,7 +235,9 @@ branch declares none): the SPA's engine-version banner compares the two (O13).
   format, or was seeded by this instance (its seed record `<store>.seed.json`: type, tag,
   seededAt, source, complete) from another type or tag than configured, incompletely (a fetch
   failed: published only when no store was open, re-seeded at the next start; over an open store
-  it is dropped) or never recorded (a PENDING record: the process died after the move), or when
+  it is dropped; a complete seed is published whatever it drops, and when it no longer holds some
+  of the open store's products a WARN names them and `engine.seedStatus` says so) or never
+  recorded (a PENDING record: the process died after the move), or when
   the store was corrected under another errata register than this build's (its manifest's
   `errata-register` provenance line, which every seed records; none counts as another — a register
   change reaches a store only through a seed, R-N19 N19-M1). A store kept on another register — a

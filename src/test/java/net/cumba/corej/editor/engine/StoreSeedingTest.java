@@ -1438,6 +1438,62 @@ class StoreSeedingTest
     }
 
 
+    /**
+     * SL-C13 (owner 2026-11-13): a COMPLETE seed over an open store that no longer holds some of
+     * its products (the configured source offers fewer) is published as before, with a WARN naming
+     * them; the same note is the seed status {@code /api/info} shows after {@code reopen}, which
+     * would have replaced a note set before the move. A seed that keeps every product leaves the
+     * status empty.
+     */
+    @Test
+    void aCompleteSeedDroppingProductsIsPublishedWithAWarningAndAStatusNote(@TempDir Path aDir)
+        throws Exception
+    {
+        Path file = aDir.resolve("metadata-store.zip");
+        TestStore.write(file, "old");
+        StoreSeeding.writeSidecar(file,
+                new StoreSeeding.Sidecar("GITHUB_PKL", "v0.16.0", "2026-01-01T00:00:00Z", null));
+        StoreSeedSource igOnly = (aRequest, aStaging) ->
+        {
+            TestStore.writeIgOnly(aStaging, "seeded " + aRequest.tag());
+            return new StoreSeedSource.Outcome("1 product, 1 CT package", 1, 1, List.of(),
+                    "fake@" + aRequest.tag());
+        };
+        Logger log = (Logger) LoggerFactory.getLogger(StoreSeeding.class);
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        events.start();
+        log.addAppender(events);
+        String note = "published (GITHUB_PKL v0.17.1) without 2 of the 3 products the previous"
+                + " store held: [" + TestStore.MODEL_KEY + ", " + TestStore.ADAM_KEY + "]";
+        try (EngineStore store = new EngineStore(file))
+        {
+            await(new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), igOnly).start());
+            assertTrue(store.available(), store.unavailableReason());
+            assertEquals("seeded v0.17.1", provenance(store), "published");
+            assertEquals(note, store.seedStatus());
+            assertTrue(
+                    events.list.stream()
+                            .anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN
+                                    && e.getFormattedMessage().equals("metadata store " + note)),
+                    events.list::toString);
+            assertTrue(StoreSeeding.readSidecar(file).orElseThrow().complete(),
+                    "recorded complete: not re-seeded for the loss");
+        }
+        finally
+        {
+            log.detachAppender(events);
+        }
+        // the same products again (another tag): no note
+        StoreSeeding.writeSidecar(file,
+                new StoreSeeding.Sidecar("GITHUB_PKL", "v0.16.0", "2026-01-01T00:00:00Z", null));
+        try (EngineStore store = new EngineStore(file))
+        {
+            await(new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), igOnly).start());
+            assertEquals("", store.seedStatus());
+        }
+    }
+
+
     /** A lock refused in this JVM closes the channel it opened (no descriptor per attempt). */
     @Test
     void aRefusedSeedLockLeavesNoChannelOpen(@TempDir Path aDir) throws Exception

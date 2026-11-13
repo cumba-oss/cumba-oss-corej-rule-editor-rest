@@ -103,6 +103,21 @@ public final class TestStore
     }
 
 
+    /**
+     * The same store holding the IG only (with the CT package), under this build's errata register:
+     * a seed whose source no longer offers the model and ADaMIG (SL-C13).
+     */
+    public static void writeIgOnly(Path aFile, String aRef) throws IOException
+    {
+        new MetadataStoreWriter().addProduct(ig()).addCtPackage(ct())
+                .publishedCtPackages(List.of(CT_PACKAGE)).productCatalogue(List.of(IG_KEY))
+                .addProvenance(new StoreProvenance("fixture", aRef, "2026-10-06T00:00:00Z"))
+                .addProvenance(
+                        new StoreProvenance("errata-register", StoreErrata.shippedDigest(), ""))
+                .write(aFile);
+    }
+
+
     /** The same store with {@code aCodetables} as its codetables part (G-350). */
     public static void writeWithCodetables(Path aFile, StoredCodetables aCodetables)
         throws IOException
