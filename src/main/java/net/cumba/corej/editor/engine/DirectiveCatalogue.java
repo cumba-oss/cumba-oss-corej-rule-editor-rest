@@ -1,0 +1,75 @@
+package net.cumba.corej.editor.engine;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import net.cumba.corej.authoring.DirectiveHelp;
+import net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * The scenario directives for the {@code .cdt} Text view's completion and hover help
+ * ({@code PLAN-feature-rule-editor-extras} RX1, call C1): the engine's directive set
+ * ({@link RuleTestCdt#SHEBANG} and {@link RuleTestCdt#DIRECTIVES}, the names) joined with the help
+ * text of the branch's {@code rule-guide/reference/scenario-directives.md} through the engine's own
+ * {@link DirectiveHelp} parser (the prose), exactly as {@link FunctionCatalogue} joins the function
+ * registry with {@code functions.md}. A directive the guide does not describe is still listed by
+ * name; a guide section for a directive the engine lacks is dropped; a missing page is not an
+ * error.
+ */
+public final class DirectiveCatalogue
+{
+
+    /**
+     * One directive.
+     *
+     * @param name
+     *            the directive with its {@code #}: {@code #!RuleTest}, {@code #test}, …
+     * @param syntax
+     *            the guide's syntax line, or {@code null}
+     * @param summary
+     *            the guide's one-line summary, or {@code null}
+     * @param sections
+     *            the guide's named sub-sections (constraints, example), or empty
+     */
+    public record DirectiveInfo(String name, @Nullable String syntax, @Nullable String summary,
+            Map<String, String> sections)
+    {
+
+        public DirectiveInfo
+        {
+            sections = Map.copyOf(sections);
+        }
+    }
+
+    private DirectiveCatalogue()
+    {
+    }
+
+
+    /**
+     * The catalogue for a guide text (empty text: the names only), in the engine's order: the
+     * shebang first, then the directives as the parser dispatches them.
+     */
+    public static List<DirectiveInfo> build(String aDirectivesMarkdown)
+    {
+        DirectiveHelp help = aDirectivesMarkdown.isBlank() ? null
+                : DirectiveHelp.parse(aDirectivesMarkdown);
+        List<String> names = new ArrayList<>();
+        names.add(RuleTestCdt.SHEBANG);
+        for (String keyword : RuleTestCdt.DIRECTIVES)
+        {
+            names.add("#" + keyword);
+        }
+        List<DirectiveInfo> out = new ArrayList<>();
+        for (String name : names)
+        {
+            DirectiveHelp.Entry entry = help == null ? null : help.entry(name);
+            out.add(new DirectiveInfo(name,
+                    entry == null || entry.syntax().isEmpty() ? null : entry.syntax(),
+                    entry == null || entry.summary().isEmpty() ? null : entry.summary(),
+                    entry == null ? Map.of() : entry.sections()));
+        }
+        return out;
+    }
+}

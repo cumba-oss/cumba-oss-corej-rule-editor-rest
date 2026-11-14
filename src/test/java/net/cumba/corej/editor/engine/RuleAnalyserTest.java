@@ -153,6 +153,55 @@ class RuleAnalyserTest
     }
 
 
+    /**
+     * PLAN-feature-rule-editor-extras RX3 (F8): the engine's DUPLICATE_KEY and ALIAS_UNSUPPORTED
+     * pass through the analysis with their ranges, no REST change needed.
+     */
+    @Test
+    void aDuplicateKeyAndAnAliasAreRangedErrorsThatLoadNoRule() throws IOException
+    {
+        Analysis dup = analyser.analyse(corpus(), RemoteRepo.CHECK_B,
+                RemoteRepo.CHECK_B_TEXT + "Description: \"again\"\n", null);
+        assertFalse(dup.loaded());
+        Analysis.Diagnostic d = dup.diagnostics().stream()
+                .filter(x -> AuthoredRuleAssembler.DUPLICATE_KEY.equals(x.code())).findFirst()
+                .orElseThrow(() -> new AssertionError(dup.diagnostics().toString()));
+        assertEquals("ERROR", d.severity());
+        assertEquals("CHECK", d.document());
+        assertEquals("/Description", d.path());
+        assertEquals((int) RemoteRepo.CHECK_B_TEXT.lines().count() + 1, d.range().startLine());
+        assertEquals(1, d.range().startColumn());
+
+        Analysis alias = analyser.analyse(corpus(), RemoteRepo.CHECK_B,
+                "Core:\n  Id: &i \"CDISC-CG0270\"\nDescription: *i\n", null);
+        Analysis.Diagnostic a = alias.diagnostics().stream()
+                .filter(x -> AuthoredRuleAssembler.ALIAS_UNSUPPORTED.equals(x.code())).findFirst()
+                .orElseThrow(() -> new AssertionError(alias.diagnostics().toString()));
+        assertEquals("/Description", a.path());
+        assertEquals(3, a.range().startLine());
+        assertEquals(14, a.range().startColumn(), "the '*'");
+    }
+
+
+    /**
+     * RV-O12-L2, the strict reader's side effect, named: {@code readCheck} swallows the refusal, so
+     * a check with a duplicate key is analysed without its package standards and scope variables
+     * while the ERROR shows (the universe stays empty, as for a check that does not parse).
+     */
+    @Test
+    void aCheckTheStrictReaderRefusesHasNoScopeUniverse() throws IOException
+    {
+        assertNull(RuleAnalyser.readCheck(RemoteRepo.CHECK_B_TEXT + "Description: \"again\"\n"));
+        assertNull(RuleAnalyser.readCheck("a: &x 1\nb: *x\n"));
+        Analysis valid = analyser.analyse(corpus(), RemoteRepo.CHECK_B, RemoteRepo.CHECK_B_TEXT,
+                null);
+        Analysis dup = analyser.analyse(corpus(), RemoteRepo.CHECK_B,
+                RemoteRepo.CHECK_B_TEXT + "Description: \"again\"\n", null);
+        assertFalse(valid.scope().variables().isEmpty());
+        assertTrue(dup.scope().variables().isEmpty(), String.valueOf(dup.scope()));
+    }
+
+
     @Test
     void anExpressionErrorIsRangedOnTheOffendingCharacter() throws IOException
     {

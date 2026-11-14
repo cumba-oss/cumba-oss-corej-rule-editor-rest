@@ -25,6 +25,7 @@ import net.cumba.corej.editor.corpus.CorpusAnalysisIndex;
 import net.cumba.corej.editor.corpus.CorpusLayout;
 import net.cumba.corej.editor.engine.CdtService;
 import net.cumba.corej.editor.engine.CorpusText;
+import net.cumba.corej.editor.engine.DirectiveCatalogue;
 import net.cumba.corej.editor.engine.EngineStore;
 import net.cumba.corej.editor.engine.FunctionCatalogue;
 import net.cumba.corej.editor.engine.Json;
@@ -87,9 +88,16 @@ public class EngineController
 
     private final ClientAddress clients;
 
+    /** Distinct {@code scenario-directives.md} texts whose catalogue is kept, as for functions. */
+    static final int MAX_DIRECTIVE_CATALOGUES = MAX_FUNCTION_CATALOGUES;
+
     /** Catalogue by the SHA-1 of the branch's functions.md: bounded, so branches cannot grow it. */
     private final Map<String, List<FunctionCatalogue.FunctionInfo>> functionsByText = new LruCache<>(
             MAX_FUNCTION_CATALOGUES);
+
+    /** Catalogue by the SHA-1 of the branch's scenario-directives.md, bounded the same way. */
+    private final Map<String, List<DirectiveCatalogue.DirectiveInfo>> directivesByText = new LruCache<>(
+            MAX_DIRECTIVE_CATALOGUES);
 
     /**
      * Creates the controller over the injected collaborators; the buffer size limit is
@@ -188,6 +196,54 @@ public class EngineController
         synchronized (functionsByText)
         {
             return functionsByText.size();
+        }
+    }
+
+
+    /**
+     * {@code GET /api/engine/cdt-directives}: the scenario directives, the engine's directive set
+     * joined with the help text of the branch's {@code rule-guide/reference/scenario-directives.md}
+     * (an absent file reads as no help text: the names still come back). Catalogues are cached per
+     * distinct file content.
+     *
+     * @throws EditorException
+     *             401 without a session on an instance serving no anonymous reads; 503
+     *             {@code WORKSPACE_BUSY} when the workspace lock did not come free in time
+     * @throws IOException
+     *             when the corpus cannot be read
+     */
+    @GetMapping("/engine/cdt-directives")
+    @Operation(summary = "The .cdt scenario directives: the engine's directive set joined with the"
+            + " branch's rule-guide/reference/scenario-directives.md help text")
+    public Dtos.Directives cdtDirectives(@AuthenticationPrincipal @Nullable SessionUser aUser,
+            HttpServletRequest aRequest)
+        throws IOException
+    {
+        return access.read(aUser, aRequest, v ->
+        {
+            String md = CorpusText.readOrEmpty(v.source(), CorpusText.SCENARIO_DIRECTIVES_MD);
+            return new Dtos.Directives(directives(md));
+        });
+    }
+
+
+    List<DirectiveCatalogue.DirectiveInfo> directives(String aDirectivesMd)
+    {
+        String key = CorpusAnalysisIndex.sha1(aDirectivesMd.getBytes(StandardCharsets.UTF_8));
+        synchronized (directivesByText)
+        {
+            return directivesByText.computeIfAbsent(key,
+                    k -> DirectiveCatalogue.build(aDirectivesMd));
+        }
+    }
+
+
+    /** How many directive catalogues are kept right now (the bound's test). */
+    int cachedDirectiveCatalogues()
+    {
+        synchronized (directivesByText)
+        {
+            return directivesByText.size();
         }
     }
 

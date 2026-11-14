@@ -2,6 +2,7 @@ package net.cumba.corej.editor.web;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,6 +15,7 @@ import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.corpus.CorpusAnalysisIndex;
 import net.cumba.corej.editor.corpus.CorpusLayout;
 import net.cumba.corej.editor.engine.CdtService;
+import net.cumba.corej.editor.engine.DirectiveCatalogue;
 import net.cumba.corej.editor.engine.EngineStore;
 import net.cumba.corej.editor.engine.PackageStandards;
 import net.cumba.corej.editor.engine.RuleAnalyser;
@@ -263,6 +265,33 @@ class EngineControllerTest
             assertEquals(1, f.controller.cachedFunctionCatalogues(), "the same text: one entry");
             f.controller.functions("# Other functions\n");
             assertEquals(2, f.controller.cachedFunctionCatalogues());
+        }
+    }
+
+
+    @Test
+    void eachDistinctDirectivesTextIsOneCachedCatalogue() throws IOException
+    {
+        try (Fixture f = new Fixture())
+        {
+            assertEquals(0, f.controller.cachedDirectiveCatalogues());
+            List<DirectiveCatalogue.DirectiveInfo> first = f.controller
+                    .directives("### #runLevel\n\n`#runLevel <LEVEL>`\n\nThe threshold.\n");
+            assertSame(first,
+                    f.controller
+                            .directives("### #runLevel\n\n`#runLevel <LEVEL>`\n\nThe threshold.\n"),
+                    "the same text: the cached catalogue");
+            assertEquals(1, f.controller.cachedDirectiveCatalogues());
+            assertEquals("The threshold.", first.stream().filter(d -> "#runLevel".equals(d.name()))
+                    .findFirst().orElseThrow().summary());
+            f.controller.directives("");
+            assertEquals(2, f.controller.cachedDirectiveCatalogues());
+            for (int i = 0; i < EngineController.MAX_DIRECTIVE_CATALOGUES + 5; i++)
+            {
+                f.controller.directives("# directives " + i + "\n");
+            }
+            assertEquals(EngineController.MAX_DIRECTIVE_CATALOGUES,
+                    f.controller.cachedDirectiveCatalogues(), "bounded");
         }
     }
 

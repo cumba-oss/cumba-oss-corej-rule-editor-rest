@@ -27,6 +27,7 @@ import net.cumba.corej.editor.git.WorkspaceService;
 import net.cumba.corej.editor.testing.FakeForge;
 import net.cumba.corej.editor.testing.RemoteRepo;
 import net.cumba.corej.editor.testing.TestStore;
+import net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -208,6 +209,20 @@ class EngineApiTest
                 .andExpect(jsonPath("$.hits[0].terms[0].preferredTerm").value("Female"));
         mvc.perform(get("/api/engine/ct").param("codelist", "C00000").session(s))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.hits.length()").value(0));
+        // PLAN-feature-rule-editor-extras RX1: the branch carries no scenario-directives.md, so
+        // the engine's directive names come back without help text (a missing page is no error)
+        MvcResult directives = mvc.perform(get("/api/engine/cdt-directives").session(s))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode names = body(directives).path("directives");
+        assertEquals(RuleTestCdt.DIRECTIVES.size() + 1, names.size());
+        assertEquals(RuleTestCdt.SHEBANG, names.path(0).path("name").asString());
+        assertEquals("#test", names.path(1).path("name").asString());
+        assertTrue(
+                names.path(1).path("summary").isNull()
+                        || names.path(1).path("summary").isMissingNode(),
+                "no help text without the page: " + names.path(1));
+        mvc.perform(get("/api/engine/cdt-directives").session(new MockHttpSession()))
+                .andExpect(status().isUnauthorized());
     }
 
 

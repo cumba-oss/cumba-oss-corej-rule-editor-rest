@@ -477,6 +477,37 @@
         },
         "type" : "object"
       },
+      "DirectiveInfo" : {
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "sections" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "summary" : {
+            "type" : "string"
+          },
+          "syntax" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Directives" : {
+        "properties" : {
+          "directives" : {
+            "items" : {
+              "$ref" : "#/components/schemas/DirectiveInfo"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
       "Directory" : {
         "properties" : {
           "branch" : {
@@ -2011,6 +2042,25 @@
         },
         "summary" : "Discard every saved, uncommitted change under the editable trees: restore tracked files from HEAD, delete new ones (the confirmed paths must be the current ones)",
         "tags" : [ "repository" ]
+      }
+    },
+    "/api/engine/cdt-directives" : {
+      "get" : {
+        "operationId" : "cdtDirectives",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Directives"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "summary" : "The .cdt scenario directives: the engine's directive set joined with the branch's rule-guide/reference/scenario-directives.md help text",
+        "tags" : [ "engine" ]
       }
     },
     "/api/engine/ct" : {

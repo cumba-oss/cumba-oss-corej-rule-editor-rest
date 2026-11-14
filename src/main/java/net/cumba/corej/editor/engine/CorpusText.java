@@ -8,9 +8,10 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Text files of the corpus the engine integration reads beside the editable trees: the package
- * standards, the language level, the schema, the function reference, the registers. These paths are
- * chosen by the server, never by a request, so they bypass the allow-list (which guards what a user
- * may read and write) and go through the source's own containment only.
+ * standards, the language level, the schema, the function and scenario-directive references, the
+ * registers. These paths are chosen by the server, never by a request, so they bypass the
+ * allow-list (which guards what a user may read and write) and go through the source's own
+ * containment only.
  */
 public final class CorpusText
 {
@@ -23,6 +24,12 @@ public final class CorpusText
 
     /** The function reference the help text is parsed from (authoring plan P4). */
     public static final String FUNCTIONS_MD = "rule-guide/reference/functions.md";
+
+    /**
+     * The scenario directive reference the {@code .cdt} help text is parsed from
+     * ({@code PLAN-feature-rule-editor-extras} C1).
+     */
+    public static final String SCENARIO_DIRECTIVES_MD = "rule-guide/reference/scenario-directives.md";
 
     /** The internal corpus's authored schema; the OSS corpus keeps it under {@code schema/}. */
     public static final String SCHEMA_DOCUMENTATION = "documentation/rule-check.schema.json";

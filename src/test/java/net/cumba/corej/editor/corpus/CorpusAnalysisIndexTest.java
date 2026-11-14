@@ -554,6 +554,30 @@ class CorpusAnalysisIndexTest
     }
 
 
+    /**
+     * PLAN-feature-rule-editor-extras RV-O12-L2: the engine's shared YAML reader refuses a
+     * duplicate key (and an alias). A register holding one is skipped with a WARN, so the related
+     * rules lack it, and a check holding one is summarised unloaded like any unreadable check.
+     */
+    @Test
+    void aDuplicateKeyInARegisterOrACheckIsReadAsUnreadable() throws IOException
+    {
+        MapSource source = corpus()
+                .put(CorpusText.EQUIVALENCE_REGISTER,
+                        "classes:\n- id: EQ-0001\n  kind: same\n  kind: other\n  members:\n"
+                                + "  - CDISC-CG0001\n  - CDISC-CG0270\n")
+                .put(CorpusLayout.checkPath("CDISC", "CDISC-CG0009"),
+                        "Core:\n  Id: \"CDISC-CG0009\"\n  Id: \"CDISC-CG0010\"\n");
+        CorpusAnalysisIndex.Index idx = index.of(view(source, "h-strict", Map.of()));
+        assertTrue(idx.corpusIndex().classesOf("CDISC-CG0001").isEmpty(),
+                "the register with a duplicate key is skipped");
+        CorpusAnalysisIndex.RuleSummary dup = idx.rules().get("CDISC-CG0009");
+        assertFalse(dup.loaded());
+        assertNull(dup.check());
+        assertTrue(idx.rules().get(RemoteRepo.RULE_B).loaded(), "the others still load");
+    }
+
+
     @Test
     void aCheckThatDoesNotParseIsSummarisedUnloaded() throws IOException
     {

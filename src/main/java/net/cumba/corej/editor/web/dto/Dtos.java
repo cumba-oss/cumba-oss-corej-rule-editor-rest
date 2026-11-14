@@ -6,6 +6,7 @@ import net.cumba.corej.editor.corpus.Explorer;
 import net.cumba.corej.editor.corpus.RuleSearch;
 import net.cumba.corej.editor.engine.Analysis;
 import net.cumba.corej.editor.engine.CdtService;
+import net.cumba.corej.editor.engine.DirectiveCatalogue;
 import net.cumba.corej.editor.engine.FunctionCatalogue;
 import net.cumba.corej.editor.engine.ScenarioCatalogue;
 import net.cumba.corej.editor.git.BranchInfo;
@@ -304,6 +305,17 @@ public final class Dtos
         public Functions
         {
             functions = List.copyOf(functions);
+        }
+    }
+
+
+    /** {@code GET /api/engine/cdt-directives}. */
+    public record Directives(List<DirectiveCatalogue.DirectiveInfo> directives)
+    {
+
+        public Directives
+        {
+            directives = List.copyOf(directives);
         }
     }
 
