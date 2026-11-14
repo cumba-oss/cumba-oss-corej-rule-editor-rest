@@ -14,8 +14,8 @@ import org.jspecify.annotations.Nullable;
  * text of the branch's {@code rule-guide/reference/scenario-directives.md} through the engine's own
  * {@link DirectiveHelp} parser (the prose), exactly as {@link FunctionCatalogue} joins the function
  * registry with {@code functions.md}. A directive the guide does not describe is still listed by
- * name; a guide section for a directive the engine lacks is dropped; a missing page is not an
- * error.
+ * name; a guide section for a directive the engine lacks is dropped; a missing page, or one the
+ * engine refuses (a repeated heading), is not an error: the names come back alone.
  */
 public final class DirectiveCatalogue
 {
@@ -48,13 +48,30 @@ public final class DirectiveCatalogue
 
 
     /**
+     * The branch's page, or {@code null} when the engine refuses it (a heading given twice): the
+     * names are then served without help text, as for a missing page — a broken branch page must
+     * not fail the endpoint (the corpus guard reds on it).
+     */
+    private static @Nullable DirectiveHelp parse(String aMarkdown)
+    {
+        try
+        {
+            return DirectiveHelp.parse(aMarkdown);
+        }
+        catch (IllegalArgumentException e)
+        {
+            return null;
+        }
+    }
+
+
+    /**
      * The catalogue for a guide text (empty text: the names only), in the engine's order: the
      * shebang first, then the directives as the parser dispatches them.
      */
     public static List<DirectiveInfo> build(String aDirectivesMarkdown)
     {
-        DirectiveHelp help = aDirectivesMarkdown.isBlank() ? null
-                : DirectiveHelp.parse(aDirectivesMarkdown);
+        DirectiveHelp help = aDirectivesMarkdown.isBlank() ? null : parse(aDirectivesMarkdown);
         List<String> names = new ArrayList<>();
         names.add(RuleTestCdt.SHEBANG);
         for (String keyword : RuleTestCdt.DIRECTIVES)

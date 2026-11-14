@@ -79,6 +79,10 @@ class AnonymousApiTest
                 .andExpect(jsonPath("$.entries[0].name").value(RemoteRepo.RULE_A + ".yaml"));
         mvc.perform(get("/api/search").param("q", "aeterm")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.hits[0].id").value(RemoteRepo.RULE_B));
+        // the engine catalogues are reads too (RV-O12-M-A M1: cdt-directives was missing)
+        mvc.perform(get("/api/engine/functions")).andExpect(status().isOk());
+        mvc.perform(get("/api/engine/cdt-directives")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.directives[0].name").value("#!RuleTest"));
         // the grid's text operations are reads too: served while anonymous read is on
         mvc.perform(post("/api/cdt/parse").header(ApiTestSupport.CSRF_HEADER, csrf())
                 .session(session).contentType(MediaType.APPLICATION_JSON)
@@ -103,6 +107,7 @@ class AnonymousApiTest
                 .andExpect(jsonPath("$.anonymousRead").value(false));
         MvcResult closed = mvc.perform(get("/api/explorer")).andExpect(status().isUnauthorized())
                 .andReturn();
+        mvc.perform(get("/api/engine/cdt-directives")).andExpect(status().isUnauthorized());
         assertEquals("UNAUTHENTICATED", body(closed).path("code").asString());
         // ... and the POSTs too, decided before their body is read (security review M2)
         mvc.perform(

@@ -85,4 +85,17 @@ class DirectiveCatalogueTest
         assertNull(test.syntax(), "a directive the page does not describe is listed by name");
         assertNull(test.summary());
     }
+
+
+    /**
+     * A page the engine refuses (a heading given twice) serves the names alone, never a failure.
+     */
+    @Test
+    void aPageWithARepeatedHeadingServesTheNamesAlone()
+    {
+        List<DirectiveInfo> catalogue = DirectiveCatalogue
+                .build("### #runLevel\n\n`#runLevel <LEVEL>`\n\nOne.\n\n### #runLevel\n\nTwo.\n");
+        assertEquals(engineNames(), catalogue.stream().map(DirectiveInfo::name).toList());
+        assertTrue(catalogue.stream().allMatch(d -> d.summary() == null));
+    }
 }

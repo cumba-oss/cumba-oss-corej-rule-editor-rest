@@ -67,7 +67,8 @@ public class SecurityConfig
     static final String[] READ_GETS =
     {
             "/api/explorer", "/api/search", "/api/files", "/api/files/content", "/api/scenarios",
-            "/api/related", "/api/engine/functions", "/api/engine/schema", "/api/engine/ct"
+            "/api/related", "/api/engine/functions", "/api/engine/cdt-directives",
+            "/api/engine/schema", "/api/engine/ct"
     };
 
     /** The engine's read-only POSTs: a buffer in, an analysis / a grid / a verdict out. */
