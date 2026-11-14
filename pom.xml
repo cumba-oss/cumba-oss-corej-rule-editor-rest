@@ -7,7 +7,7 @@
         ============================================================
         cumba-oss-corej-rule-editor-rest - the rule editor's REST service,
         the PUBLISHED twin of cumba-corej-rule-editor-rest
-        (databrowser-meta/plans/PLAN-rule-editor.md, phase 5).
+        (databrowser-meta/plans/done/PLAN-rule-editor.md, phase 5).
 
         Shaped like cumba-oss-corej-rest/pom.xml: Spring Boot BOM imported
         (no <parent>), Java 25, ${revision}, the full gate stack, AGPL,
@@ -39,7 +39,7 @@
             the wrong place.
             ${project.basedir} is the module's own directory in every context, so
             EVERY pom in this repo declares this property relative to its own depth:
-            root = ${project.basedir}. See plans/PLAN-repo-root-anchor.md in the
+            root = ${project.basedir}. See plans/done/PLAN-repo-root-anchor.md in the
             databrowser-meta repo; check_repo_root_anchor.py enforces it.
         -->
         <repo.root.dir>${project.basedir}</repo.root.dir>

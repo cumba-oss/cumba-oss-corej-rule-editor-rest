@@ -8,10 +8,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * Spring Boot entry point of the rule editor's REST service (databrowser-meta
- * {@code plans/PLAN-rule-editor.md}): forge login, one git workspace per forge user, the branch /
- * file / commit / push operations under the editor's server-side rules (§5.8), the explorer and the
- * free-text search over the rule corpus. Engine-free in phase 1; the authoring API arrives in phase
- * 3.
+ * {@code plans/done/PLAN-rule-editor.md}): forge login, one git workspace per forge user, the
+ * branch / file / commit / push operations under the editor's server-side rules (§5.8), the
+ * explorer and the free-text search over the rule corpus. Engine-free in phase 1; the authoring API
+ * arrives in phase 3.
  *
  * <p>
  * Scheduling drives the two background sweeps: workspace retention (§5.1.5) and the optional

@@ -7,7 +7,7 @@
     <description>
         Project PMD ruleset. Started as the maven-pmd-plugin 3.x default ruleset (the rules
         maven-pmd-plugin runs when no &lt;rulesets&gt; is configured) and widened by a measured
-        selection of PMD's other Java rules (databrowser-meta plans/PLAN-pmd-ruleset-expansion.md).
+        selection of PMD's other Java rules (databrowser-meta plans/done/PLAN-pmd-ruleset-expansion.md).
         Byte-identical across every repo of the stack. Activated via the `PMD` Maven profile.
     </description>
 
