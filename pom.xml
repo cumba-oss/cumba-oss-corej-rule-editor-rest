@@ -1400,10 +1400,8 @@
                     overrides go in src/license/licensesConfig.xml;
                     the directory is created on demand.
 
-                    The source project also wired up <licenseUrlReplacements>
-                    here to rewrite well-known remote license URLs to local
-                    copies under src/license/licenses/ — not included in
-                    this template; add as needed.
+                    No <licenseUrlReplacements> are configured: licence URLs
+                    are reported as the dependencies declare them.
                 -->
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>
