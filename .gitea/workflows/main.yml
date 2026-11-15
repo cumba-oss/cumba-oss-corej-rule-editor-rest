@@ -224,7 +224,7 @@ jobs:
             mkdir -p target/ci-reports && tar -czf "$out" "${dirs[@]}"
           }
           pack jacoco-reports '*/target/site/jacoco' '*/target/site/jacoco-aggregate'
-          pack surefire-reports '*/target/surefire-reports'
+          pack surefire-reports '*/target/surefire-reports' '*/target/failsafe-reports'
 
       - name: Upload JaCoCo reports
         uses: actions/upload-artifact@v3
