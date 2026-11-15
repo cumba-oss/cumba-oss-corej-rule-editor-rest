@@ -118,6 +118,22 @@ public final class TestStore
     }
 
 
+    /**
+     * A store holding the SDTM model only (with the CT package), under this build's errata
+     * register: a seed whose source no longer offers the IG of {@link #writeIgOnly} (O21 L7, a loss
+     * at a count of 1).
+     */
+    public static void writeModelOnly(Path aFile, String aRef) throws IOException
+    {
+        new MetadataStoreWriter().addProduct(model()).addCtPackage(ct())
+                .publishedCtPackages(List.of(CT_PACKAGE)).productCatalogue(List.of(MODEL_KEY))
+                .addProvenance(new StoreProvenance("fixture", aRef, "2026-10-06T00:00:00Z"))
+                .addProvenance(
+                        new StoreProvenance("errata-register", StoreErrata.shippedDigest(), ""))
+                .write(aFile);
+    }
+
+
     /** The same store with {@code aCodetables} as its codetables part (G-350). */
     public static void writeWithCodetables(Path aFile, StoredCodetables aCodetables)
         throws IOException

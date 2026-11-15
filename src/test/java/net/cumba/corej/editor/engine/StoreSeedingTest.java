@@ -1494,6 +1494,34 @@ class StoreSeedingTest
     }
 
 
+    /**
+     * The loss note at a count of 1 (O21 L7): a store holding one product, replaced by a seed
+     * without it, names "the 1 product", never "1 of the 1 products".
+     */
+    @Test
+    void aSeedDroppingTheOnlyProductNamesItInTheSingular(@TempDir Path aDir) throws Exception
+    {
+        Path file = aDir.resolve("metadata-store.zip");
+        TestStore.writeIgOnly(file, "old");
+        StoreSeeding.writeSidecar(file,
+                new StoreSeeding.Sidecar("GITHUB_PKL", "v0.16.0", "2026-01-01T00:00:00Z", null));
+        StoreSeedSource modelOnly = (aRequest, aStaging) ->
+        {
+            TestStore.writeModelOnly(aStaging, "seeded " + aRequest.tag());
+            return new StoreSeedSource.Outcome("1 product, 1 CT package", 1, 1, List.of(),
+                    "fake@" + aRequest.tag());
+        };
+        try (EngineStore store = new EngineStore(file))
+        {
+            await(new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), modelOnly)
+                    .start());
+            assertTrue(store.available(), store.unavailableReason());
+            assertEquals("published (GITHUB_PKL v0.17.1) without the 1 product the previous store"
+                    + " held: [" + TestStore.IG_KEY + "]", store.seedStatus());
+        }
+    }
+
+
     /** A lock refused in this JVM closes the channel it opened (no descriptor per attempt). */
     @Test
     void aRefusedSeedLockLeavesNoChannelOpen(@TempDir Path aDir) throws Exception

@@ -950,8 +950,10 @@ public class StoreSeeding
                         + " fetches failed; re-seeded at the next start";
         if (!dropped.isEmpty())
         {
-            String loss = "published (" + aLabel + ") without " + dropped.size() + " of the " + held
-                    + " products the previous store held: " + dropped;
+            String loss = "published (" + aLabel + ") without "
+                    + (held == 1 ? "the 1 product"
+                            : dropped.size() + " of the " + held + " products")
+                    + " the previous store held: " + dropped;
             LOG.warn("metadata store {}", scrub(loss, aTarget));
             status = (status.isEmpty() ? "" : status + "; ") + loss;
         }
