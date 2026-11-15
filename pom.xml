@@ -1828,10 +1828,33 @@
                             <excludeGroupIds>net.cumba</excludeGroupIds>
                             <excludeTypes>pom</excludeTypes>
                             <!-- Review REV-B M3: the include patterns are case-SENSITIVE, and Spring and others ship
-                                 lower-case META-INF/notice.txt / license.txt: every spelling is listed. -->
-                            <includes>META-INF/NOTICE*,META-INF/notice*,META-INF/Notice*,META-INF/LICENSE*,META-INF/license*,META-INF/License*,META-INF/LICENCE*,META-INF/licence*,META-INF/licenses/**,META-INF/LICENSES/**,META-INF/license/**</includes>
+                                 lower-case META-INF/notice.txt / license.txt: every spelling is listed. A NOTICE at the jar root
+                                 is unpacked too (verify-third-party-notices-staged asserts every NOTICE entry, PACK O F-F). -->
+                            <includes>NOTICE*,notice*,Notice*,META-INF/NOTICE*,META-INF/notice*,META-INF/Notice*,META-INF/LICENSE*,META-INF/license*,META-INF/License*,META-INF/LICENCE*,META-INF/licence*,META-INF/licenses/**,META-INF/LICENSES/**,META-INF/license/**</includes>
                             <!-- Review REV-B L2: <groupId as a path>/<artifactId>/<version>/, so artifacts of
                                  one artifactId in two groups (jackson-core 2.x / 3.x) never share a directory. -->
+                            <useRepositoryLayout>true</useRepositoryLayout>
+                            <overWriteReleases>true</overWriteReleases>
+                            <overWriteSnapshots>true</overWriteSnapshots>
+                        </configuration>
+                    </execution>
+                    <!-- PACK O F-F: a jar of ours that carries a third-party NOTICE (the corej define-conformance jar's
+                         META-INF/NOTICE-xsd.txt, the Define-XML schemas' notice) - its NOTICE files only, never our own
+                         licence files, in the same third-party/<groupId as a path>/<artifactId>/<version>/ layout
+                         (Apache-2.0 §4(d); verify-third-party-notices-staged asserts every NOTICE entry of lib/). -->
+                    <execution>
+                        <?m2e ignore?>
+                        <id>unpack-in-house-notices</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>unpack-dependencies</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/third-party-notices</outputDirectory>
+                            <includeScope>runtime</includeScope>
+                            <includeGroupIds>net.cumba</includeGroupIds>
+                            <excludeTypes>pom</excludeTypes>
+                            <includes>NOTICE*,notice*,Notice*,META-INF/NOTICE*,META-INF/notice*,META-INF/Notice*</includes>
                             <useRepositoryLayout>true</useRepositoryLayout>
                             <overWriteReleases>true</overWriteReleases>
                             <overWriteSnapshots>true</overWriteSnapshots>
@@ -2031,6 +2054,94 @@
                                         return ok;
                                     ]]></condition>
                                     <message>The distribution's third-party licence material is incomplete (each gap is printed above as [verify-third-party-staged]): THIRD-PARTY.txt must exist and name Apache POI's transitive set, POI's NOTICE and the Apache License 2.0 copy must be staged, and every listed artifact other than a single Apache 2.0 licence or an entry of the dual-licence allowlist (an OR with Apache 2.0, measured) needs a file named licen[cs]e or copying in third-party/&lt;groupId as a path&gt;/&lt;artifactId&gt;/&lt;version&gt;/ - unpacked from its jar (unpack-third-party-notices) or shipped from src/license/third-party/ (src/assembly/dist.xml). An assembly fileSet whose directory is missing copies nothing, silently.</message>
+                                </evaluateBeanshell>
+                            </rules>
+                            <fail>true</fail>
+                        </configuration>
+                    </execution>
+                    <!--
+                        Apache-2.0 §4(d) (PACK O F-F): every NOTICE a shipped jar carries is reproduced in
+                        the bundle, byte for byte. For each lib/ jar - whatever its groupId, ours included -
+                        and each of its entries named NOTICE, NOTICE.<x>, NOTICE-<x> or NOTICE_<x> at the jar
+                        root or under META-INF/ (any case), third-party/<groupId as a path>/<artifactId>/
+                        <version>/<the entry's path> must hold the same bytes, where
+                        <artifactId>-<version>[-<classifier>].jar is the jar's file name (a remote snapshot's
+                        timestamp read as -SNAPSHOT): the directories unpack-third-party-notices and
+                        unpack-in-house-notices write. verify-third-party-staged above pins only POI's
+                        NOTICE; this one asserts them all. A bundle whose jars carry no NOTICE at all reds too
+                        (a reader gone blind, not a clean bundle). Red-first: the corej define-conformance jar's
+                        META-INF/NOTICE-xsd.txt (the Define-XML schemas' notice) was not staged (net.cumba is
+                        excluded from unpack-third-party-notices). Planted controls: a staged NOTICE deleted
+                        ⇒ red; a staged NOTICE altered ⇒ red.
+                    -->
+                    <execution>
+                        <id>verify-third-party-notices-staged</id>
+                        <phase>verify</phase>
+                        <goals><goal>enforce</goal></goals>
+                        <configuration>
+                            <rules>
+                                <evaluateBeanshell>
+                                    <condition><![CDATA[
+                                        base = new java.io.File("${project.build.directory}/${project.artifactId}-${project.version}/${project.artifactId}-${project.version}");
+                                        tag = "[verify-third-party-notices-staged] ";
+                                        jars = new java.io.File(base, "lib").listFiles();
+                                        if (jars == null) { System.out.println(tag + "no lib/ in " + base); return false; }
+                                        java.util.Arrays.sort(jars);
+                                        notice = java.util.regex.Pattern.compile("(?i)(?:META-INF/)?NOTICE(?:[._-][^/]*)?");
+                                        snapshot = java.util.regex.Pattern.compile("-\\d{8}\\.\\d{6}-\\d+(?=-|$)");
+                                        dirs = new java.util.HashMap();
+                                        stack = new java.util.ArrayDeque();
+                                        stack.push(new java.io.File(base, "third-party"));
+                                        while (!stack.isEmpty()) {
+                                            files = stack.pop().listFiles();
+                                            if (files == null) { continue; }
+                                            for (i = 0; i < files.length; i++) {
+                                                if (!files[i].isDirectory()) { continue; }
+                                                stack.push(files[i]);
+                                                key = files[i].getParentFile().getName() + "-" + files[i].getName();
+                                                if (!dirs.containsKey(key)) { dirs.put(key, new java.util.ArrayList()); }
+                                                dirs.get(key).add(files[i]);
+                                            }
+                                        }
+                                        ok = true;
+                                        checked = 0;
+                                        carriers = 0;
+                                        for (i = 0; i < jars.length; i++) {
+                                            jarName = jars[i].getName();
+                                            if (!jarName.endsWith(".jar")) { continue; }
+                                            stem = jarName.substring(0, jarName.length() - 4);
+                                            base2 = snapshot.matcher(stem).replaceFirst("-SNAPSHOT");
+                                            candidates = new java.util.ArrayList();
+                                            for (it = dirs.entrySet().iterator(); it.hasNext();) { e = it.next(); k = e.getKey(); if (stem.equals(k) || stem.startsWith(k + "-") || base2.equals(k) || base2.startsWith(k + "-")) { candidates.addAll(e.getValue()); } }
+                                            zip = new java.util.zip.ZipFile(jars[i]);
+                                            carried = false;
+                                            try {
+                                                for (en = zip.entries(); en.hasMoreElements();) {
+                                                    entry = en.nextElement();
+                                                    if (entry.isDirectory() || !notice.matcher(entry.getName()).matches()) { continue; }
+                                                    carried = true;
+                                                    checked++;
+                                                    stream = zip.getInputStream(entry);
+                                                    bytes = stream.readAllBytes();
+                                                    stream.close();
+                                                    present = 0;
+                                                    same = false;
+                                                    for (c = 0; c < candidates.size() && !same; c++) {
+                                                        staged = new java.io.File(candidates.get(c), entry.getName());
+                                                        if (staged.isFile()) { present++; same = java.util.Arrays.equals(bytes, java.nio.file.Files.readAllBytes(staged.toPath())); }
+                                                    }
+                                                    if (!same) { System.out.println(tag + "lib/" + jarName + " carries " + entry.getName() + (present == 0 ? ", which is not staged as third-party/<groupId as a path>/<artifactId>/<version>/" + entry.getName() : ", whose staged copy differs from the jar's") + ": stage it (unpack-third-party-notices / unpack-in-house-notices)"); ok = false; }
+                                                }
+                                            } finally {
+                                                zip.close();
+                                            }
+                                            if (carried) { carriers++; }
+                                        }
+                                        if (checked == 0) { System.out.println(tag + "no lib/ jar of " + base + " carries a NOTICE entry: the check reads nothing"); return false; }
+                                        System.out.println(tag + checked + " NOTICE entries in " + carriers + " lib/ jars checked against third-party/");
+                                        return ok;
+                                    ]]></condition>
+                                    <message>A shipped jar's NOTICE is not reproduced in the bundle (Apache-2.0 §4(d); each gap is printed above as [verify-third-party-notices-staged]): every NOTICE, NOTICE.&lt;x&gt;, NOTICE-&lt;x&gt; or NOTICE_&lt;x&gt; entry of a lib/ jar, at its root or under META-INF/, must be staged byte for byte at third-party/&lt;groupId as a path&gt;/&lt;artifactId&gt;/&lt;version&gt;/&lt;the entry's path&gt; - by unpack-third-party-notices (third-party jars) or unpack-in-house-notices (net.cumba jars).</message>
                                 </evaluateBeanshell>
                             </rules>
                             <fail>true</fail>
