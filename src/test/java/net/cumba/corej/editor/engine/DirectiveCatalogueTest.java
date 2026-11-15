@@ -4,12 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import net.cumba.corej.editor.engine.DirectiveCatalogue.DirectiveInfo;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 /**
  * The directive catalogue joins the engine's directive set with the branch's guide page
@@ -88,14 +93,34 @@ class DirectiveCatalogueTest
 
 
     /**
-     * A page the engine refuses (a heading given twice) serves the names alone, never a failure.
+     * A page the engine refuses (a heading given twice) serves the names alone, never a failure,
+     * and logs one WARN naming the engine's reason (final review R1 L5: it used to be silent); a
+     * page the engine accepts logs nothing (the control).
      */
     @Test
     void aPageWithARepeatedHeadingServesTheNamesAlone()
     {
-        List<DirectiveInfo> catalogue = DirectiveCatalogue
-                .build("### #runLevel\n\n`#runLevel <LEVEL>`\n\nOne.\n\n### #runLevel\n\nTwo.\n");
-        assertEquals(engineNames(), catalogue.stream().map(DirectiveInfo::name).toList());
-        assertTrue(catalogue.stream().allMatch(d -> d.summary() == null));
+        Logger logger = (Logger) LoggerFactory.getLogger(DirectiveCatalogue.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try
+        {
+            DirectiveCatalogue.build(GUIDE);
+            assertEquals(List.of(), appender.list, "an accepted page logs nothing");
+            List<DirectiveInfo> catalogue = DirectiveCatalogue.build(
+                    "### #runLevel\n\n`#runLevel <LEVEL>`\n\nOne.\n\n### #runLevel\n\nTwo.\n");
+            assertEquals(engineNames(), catalogue.stream().map(DirectiveInfo::name).toList());
+            assertTrue(catalogue.stream().allMatch(d -> d.summary() == null));
+            assertEquals(1, appender.list.size(), appender.list.toString());
+            ILoggingEvent warn = appender.list.getFirst();
+            assertEquals(Level.WARN, warn.getLevel());
+            assertTrue(warn.getFormattedMessage().contains("#runLevel"),
+                    "the engine's reason names the heading: " + warn.getFormattedMessage());
+        }
+        finally
+        {
+            logger.detachAppender(appender);
+        }
     }
 }

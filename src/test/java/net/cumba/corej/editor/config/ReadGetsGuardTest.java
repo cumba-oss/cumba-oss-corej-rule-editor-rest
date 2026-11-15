@@ -1,16 +1,18 @@
 package net.cumba.corej.editor.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -22,10 +24,19 @@ import org.junit.jupiter.api.Test;
  * anonymous-snapshot viewer {@code 401} while the handler itself would serve it, and the SPA maps
  * the failure to an empty catalogue without a word — {@code /api/engine/cdt-directives} shipped
  * that way. The scan reads the controllers' sources: a {@code @GetMapping} method whose body calls
- * {@code access.read(}, its path the class's {@code @RequestMapping} plus the method's.
+ * {@code access.read(}, its path the class's {@code @RequestMapping} plus the method's. The
+ * comparison is exact (final review R1 L4, replacing a floor of eight that let one of nine go
+ * unseen): the scanned paths together with {@link #KNOWN_EXCEPTIONS} are {@code READ_GETS}.
  */
 class ReadGetsGuardTest
 {
+
+    /**
+     * {@code READ_GETS} entries the scan cannot see, each with why: a read GET that serves no
+     * repository, so it never calls {@code access.read(}.
+     */
+    static final Map<String, String> KNOWN_EXCEPTIONS = Map.of("/api/engine/ct",
+            "EngineController.codelist reads the metadata store's CT, no repository");
 
     private static final Pattern CLASS_PATH = Pattern.compile(
             "@RequestMapping\\(\"([^\"]*)\"\\)\\s*(?:@\\w+(?:\\([^)]*\\))?\\s*)*public class");
@@ -64,31 +75,83 @@ class ReadGetsGuardTest
     }
 
 
+    /**
+     * What keeps {@code scanned} together with {@code exceptions} from being {@code listed}: a
+     * scanned read GET {@code listed} lacks, a listed entry neither scanned nor a known exception
+     * (stale, or a read GET the scan went blind to), and a known exception that is scanned after
+     * all or no longer listed (a stale exception). Empty when they agree.
+     */
+    static List<String> drift(Collection<String> scanned, Set<String> exceptions,
+            Set<String> listed)
+    {
+        List<String> out = new ArrayList<>();
+        for (String path : new TreeSet<>(scanned))
+        {
+            if (!listed.contains(path))
+            {
+                out.add("missing from READ_GETS: " + path);
+            }
+            if (exceptions.contains(path))
+            {
+                out.add("a known exception the scan sees: " + path);
+            }
+        }
+        for (String path : new TreeSet<>(listed))
+        {
+            if (!scanned.contains(path) && !exceptions.contains(path))
+            {
+                out.add("listed, neither scanned nor a known exception: " + path);
+            }
+        }
+        for (String path : new TreeSet<>(exceptions))
+        {
+            if (!listed.contains(path))
+            {
+                out.add("a known exception READ_GETS no longer lists: " + path);
+            }
+        }
+        return out;
+    }
+
+
     @Test
     void everyReadGetIsListed() throws IOException
     {
         Path web = Path.of(System.getProperty("projectBasedir", "."),
                 "src/main/java/net/cumba/corej/editor/web");
-        Set<String> listed = Set.of(SecurityConfig.READ_GETS);
-        List<String> missing = new ArrayList<>();
-        int seen = 0;
+        List<String> scanned = new ArrayList<>();
         try (Stream<Path> files = Files.list(web))
         {
             for (Path f : files.filter(p -> p.toString().endsWith("Controller.java")).toList())
             {
-                for (String path : readGets(Files.readString(f, StandardCharsets.UTF_8)))
-                {
-                    seen++;
-                    if (!listed.contains(path))
-                    {
-                        missing.add(f.getFileName() + ": GET " + path);
-                    }
-                }
+                scanned.addAll(readGets(Files.readString(f, StandardCharsets.UTF_8)));
             }
         }
-        assertEquals(List.of(), missing, "access.read GETs missing from READ_GETS");
-        assertTrue(seen >= 8, "the scan found " + seen + " read GETs: "
-                + Arrays.toString(SecurityConfig.READ_GETS));
+        assertFalse(scanned.isEmpty(), "the scan found no read GET under " + web);
+        assertEquals(List.of(),
+                drift(scanned, KNOWN_EXCEPTIONS.keySet(), Set.of(SecurityConfig.READ_GETS)),
+                "the scanned read GETs and the known exceptions must be READ_GETS, exactly");
+    }
+
+
+    /**
+     * The exact comparison's planted controls: each way the two sides can part is reported, and
+     * agreement reports nothing.
+     */
+    @Test
+    void theComparisonReportsEveryWayTheSidesPart()
+    {
+        Set<String> exceptions = Set.of("/api/x");
+        assertEquals(List.of(), drift(List.of("/api/a", "/api/b"), exceptions,
+                Set.of("/api/a", "/api/b", "/api/x")));
+        assertEquals(List.of("missing from READ_GETS: /api/c"),
+                drift(List.of("/api/a", "/api/c"), exceptions, Set.of("/api/a", "/api/x")));
+        assertEquals(List.of("listed, neither scanned nor a known exception: /api/b"),
+                drift(List.of("/api/a"), exceptions, Set.of("/api/a", "/api/b", "/api/x")));
+        assertEquals(List.of("a known exception the scan sees: /api/x"),
+                drift(List.of("/api/a", "/api/x"), exceptions, Set.of("/api/a", "/api/x")));
+        assertEquals(List.of("a known exception READ_GETS no longer lists: /api/x"),
+                drift(List.of("/api/a"), exceptions, Set.of("/api/a")));
     }
 
 

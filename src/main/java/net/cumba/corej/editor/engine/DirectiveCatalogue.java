@@ -6,6 +6,8 @@ import java.util.Map;
 import net.cumba.corej.authoring.DirectiveHelp;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The scenario directives for the {@code .cdt} Text view's completion and hover help
@@ -15,10 +17,13 @@ import org.jspecify.annotations.Nullable;
  * {@link DirectiveHelp} parser (the prose), exactly as {@link FunctionCatalogue} joins the function
  * registry with {@code functions.md}. A directive the guide does not describe is still listed by
  * name; a guide section for a directive the engine lacks is dropped; a missing page, or one the
- * engine refuses (a repeated heading), is not an error: the names come back alone.
+ * engine refuses (a repeated heading), is not an error: the names come back alone (a refused page
+ * logs a WARN naming the engine's reason).
  */
 public final class DirectiveCatalogue
 {
+
+    private static final Logger LOG = LoggerFactory.getLogger(DirectiveCatalogue.class);
 
     /**
      * One directive.
@@ -50,7 +55,8 @@ public final class DirectiveCatalogue
     /**
      * The branch's page, or {@code null} when the engine refuses it (a heading given twice): the
      * names are then served without help text, as for a missing page — a broken branch page must
-     * not fail the endpoint (the corpus guard reds on it).
+     * not fail the endpoint (the corpus guard reds on it). The refusal is logged as a WARN with the
+     * engine's reason (final review R1 L5), so the missing help text is not silent.
      */
     private static @Nullable DirectiveHelp parse(String aMarkdown)
     {
@@ -60,6 +66,8 @@ public final class DirectiveCatalogue
         }
         catch (IllegalArgumentException e)
         {
+            LOG.warn("scenario-directives.md refused, directive help served without text: {}",
+                    e.getMessage());
             return null;
         }
     }
