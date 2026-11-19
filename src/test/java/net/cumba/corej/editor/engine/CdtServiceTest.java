@@ -375,6 +375,38 @@ class CdtServiceTest
     }
 
 
+    /**
+     * EG-C9 ({@code PLAN-feature-engine-absent-dataset-record} C12): {@code #absent} needs
+     * {@code expect=skipped} with {@code #expect-skip-reason}, so taking an {@code #absent}
+     * scenario's actual as expected must drop it with the pin, or the engine's parser refuses the
+     * editor's own proposal (400).
+     */
+    @Test
+    void rewritingAnAbsentScenarioDropsTheAbsentDirective()
+    {
+        String absent = """
+                #!RuleTest
+                #test X expect=skipped domain=AE
+                #absent EX
+                #expect-skip-reason "dataset EX is not in the study"
+                dataset AE
+                col A type=Char
+                ---
+                x
+                ---
+                """;
+        assertNotNull(net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt.parse(absent, "absent.cdt",
+                null), "the #absent scenario parses as written");
+        String out = CdtService.withExpectations(absent, List.of("#expectViolationCount 0"),
+                "noViolation");
+        assertFalse(out.contains("#absent"), out);
+        assertFalse(out.contains("#expect-skip-reason"), out);
+        assertNotNull(
+                net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt.parse(out, "rewritten.cdt", null),
+                "the rewritten text parses");
+    }
+
+
     @Test
     void takingActualAsExpectedRewritesTheVerdictOnTheTestLine()
     {

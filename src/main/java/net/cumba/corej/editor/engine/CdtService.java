@@ -50,10 +50,12 @@ public final class CdtService
     /**
      * Directives only one verdict admits: rewriting {@code expect=} away from it must drop them, or
      * the parser refuses the result ({@code #expect-execution-error} needs {@code executionError},
-     * {@code #expect-abort} and {@code #expect-skip-reason} need {@code skipped}).
+     * {@code #expect-abort}, {@code #expect-skip-reason} and {@code #absent} need {@code skipped} —
+     * {@code #absent}, {@code PLAN-feature-engine-absent-dataset-record} EG-C9, also needs the
+     * skip-reason pin, so it can never outlive it).
      */
     private static final Pattern VERDICT_BOUND_LINE = Pattern
-            .compile("^#(expect-execution-error|expect-abort|expect-skip-reason)(\\s|$)");
+            .compile("^#(expect-execution-error|expect-abort|expect-skip-reason|absent)(\\s|$)");
 
     /** The verdicts "take actual as expected" may set (REST review #2). */
     static final List<String> PROPOSABLE_VERDICTS = List.of("violation", "noViolation");
@@ -328,7 +330,8 @@ public final class CdtService
      * {@code noViolation} scenario is {@code violation}, of one that fired nothing on a
      * {@code violation} scenario {@code noViolation} with no expectation lines). A directive only
      * the old verdict admits ({@code #expect-execution-error}, {@code #expect-abort},
-     * {@code #expect-skip-reason}) goes with it, so the result is a text the parser accepts.
+     * {@code #expect-skip-reason}, {@code #absent}) goes with it, so the result is a text the parser
+     * accepts.
      *
      * @param aExpect
      *            {@code violation}, {@code noViolation}, or {@code null} to leave the verdict
