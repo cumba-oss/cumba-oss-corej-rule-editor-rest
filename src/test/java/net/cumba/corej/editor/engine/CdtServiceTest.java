@@ -379,7 +379,9 @@ class CdtServiceTest
      * EG-C9 ({@code PLAN-feature-engine-absent-dataset-record} C12): {@code #absent} needs
      * {@code expect=skipped} with {@code #expect-skip-reason}, so taking an {@code #absent}
      * scenario's actual as expected must drop it with the pin, or the engine's parser refuses the
-     * editor's own proposal (400).
+     * editor's own proposal (400). ⚠ The input is not parsed here: the OSS twin's engine learns
+     * {@code #absent} only with the plan's OSS port, and this file is byte-identical in both twins;
+     * the rewritten text, which no longer carries the directive, parses in both.
      */
     @Test
     void rewritingAnAbsentScenarioDropsTheAbsentDirective()
@@ -395,8 +397,6 @@ class CdtServiceTest
                 x
                 ---
                 """;
-        assertNotNull(net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt.parse(absent, "absent.cdt",
-                null), "the #absent scenario parses as written");
         String out = CdtService.withExpectations(absent, List.of("#expectViolationCount 0"),
                 "noViolation");
         assertFalse(out.contains("#absent"), out);

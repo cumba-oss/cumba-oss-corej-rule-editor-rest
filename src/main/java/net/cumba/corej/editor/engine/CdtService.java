@@ -330,8 +330,8 @@ public final class CdtService
      * {@code noViolation} scenario is {@code violation}, of one that fired nothing on a
      * {@code violation} scenario {@code noViolation} with no expectation lines). A directive only
      * the old verdict admits ({@code #expect-execution-error}, {@code #expect-abort},
-     * {@code #expect-skip-reason}, {@code #absent}) goes with it, so the result is a text the parser
-     * accepts.
+     * {@code #expect-skip-reason}, {@code #absent}) goes with it, so the result is a text the
+     * parser accepts.
      *
      * @param aExpect
      *            {@code violation}, {@code noViolation}, or {@code null} to leave the verdict
