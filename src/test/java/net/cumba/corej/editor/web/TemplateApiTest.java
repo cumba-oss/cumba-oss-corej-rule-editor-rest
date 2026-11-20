@@ -96,9 +96,10 @@ class TemplateApiTest
     }
 
     /**
-     * A branch whose register names {@link #RETIRED}, with a check of {@link #TAKEN}, a docs
-     * sidecar alone for {@code FDA-SD0003} and a scenario directory alone for {@code PMDA-AD0002};
-     * a session of {@code aWrite} looking at it.
+     * A branch whose register names {@link #RETIRED} (and {@code COREJ-SDTM-0050-A} only), whose
+     * documentation names bare CDISC ids, with checks of {@link #TAKEN} and {@code PMDA-AD0007-A},
+     * a docs sidecar alone for {@code FDA-SD0003} and a scenario directory alone for
+     * {@code PMDA-AD0002}; a session of {@code aWrite} looking at it.
      */
     private Looking onFixtureBranch(boolean aWrite) throws Exception
     {
@@ -107,8 +108,14 @@ class TemplateApiTest
                 "id\treason\n" + RETIRED + "\tretired 2026-11\n"
                         + "COREJ-SDTM-0042-A\tnot an id of ours\n",
                 "documentation/notes.md", "The full stop is no part of COREJ-SDTM-0043.\n",
+                "registers/siblings.tsv", "id\nCOREJ-SDTM-0050-A\n",
+                "documentation/publisher-notes.md",
+                "CG0570 was retired; see SEND-0119 and AD0042-B. PMDA-AD0043 and "
+                        + "COREJ-SEND-0044 name no CDISC rule, nor does XCG0045.\n",
                 CorpusLayout.checkPath("COREJ", TAKEN),
                 RuleTemplates.HEADER + "Core:\n  Id: \"" + TAKEN + "\"\n",
+                CorpusLayout.checkPath("PMDA", "PMDA-AD0007-A"),
+                RuleTemplates.HEADER + "Core:\n  Id: \"PMDA-AD0007-A\"\n",
                 CorpusLayout.docsPath("FDA", "FDA-SD0003"),
                 RuleTemplates.HEADER + "Core: \"FDA-SD0003\"\nCitations:\n",
                 CorpusLayout.scenarioDir("PMDA", "PMDA-AD0002") + "/invalid.cdt", "#!RuleTest\n"),
@@ -168,8 +175,7 @@ class TemplateApiTest
         Looking editor = onFixtureBranch(true);
         JsonNode e = refused(template(editor, "COREJ-SDTM-0009-A"), 400);
         assertEquals("BAD_REQUEST", e.path("code").asString());
-        assertEquals("COREJ-SDTM-0009-A: COREJ ids have no suffix (catalog id allocation)",
-                e.path("detail").asString());
+        assertEquals("COREJ-SDTM-0009-A: COREJ ids have no suffix", e.path("detail").asString());
         assertEquals("BAD_REQUEST",
                 refused(template(editor, "OTHER-0001"), 400).path("code").asString());
     }
@@ -209,6 +215,61 @@ class TemplateApiTest
         assertEquals(1, ok(template(editor, "COREJ-SDTM-0043")).path("warnings").size());
         // an id is matched whole: COREJ-SDTM-0042-A names no COREJ-SDTM-0004 and no -0042 twice
         assertEquals(0, ok(template(editor, "COREJ-SDTM-0004")).path("warnings").size());
+    }
+
+
+    @Test
+    void aForeignCodeAndADashTwinOfAnExistingCheckAreWarnings() throws Exception
+    {
+        // RV-P31 L5: the fixture branch has the check PMDA-AD0007-A
+        Looking editor = onFixtureBranch(true);
+        JsonNode foreign = ok(template(editor, "CDISC-SD0001"));
+        assertEquals(1, foreign.path("warnings").size(), foreign.toString());
+        assertEquals("CDISC ids use the codes AD, CG, SEND; SD is none of them.",
+                foreign.path("warnings").get(0).asString());
+        JsonNode twin = ok(template(editor, "PMDA-AD0007A"));
+        assertEquals(1, twin.path("warnings").size(), twin.toString());
+        assertEquals(
+                "PMDA-AD0007A differs from the existing PMDA-AD0007-A only by dashes: it may "
+                        + "be the same rule written another way.",
+                twin.path("warnings").get(0).asString());
+    }
+
+
+    @Test
+    void aSiblingNamesNotTheIdItExtends() throws Exception
+    {
+        // RV-P31 L4: the register names COREJ-SDTM-0050-A only, and nothing else names -0050, so
+        // a matcher that stopped at the four digits (the corpus lint's COREJ-[A-Z]+-\d{4}) warns
+        Looking editor = onFixtureBranch(true);
+        JsonNode t = ok(template(editor, "COREJ-SDTM-0050"));
+        assertEquals(0, t.path("warnings").size(), t.toString());
+    }
+
+
+    @Test
+    void aBarePublisherIdNamesItsCdiscRule() throws Exception
+    {
+        // RV-P31 L3: the registers name most CDISC ids bare
+        Looking editor = onFixtureBranch(true);
+        for (String id : new String[]
+        {
+                "CDISC-CG0570", "CDISC-SEND-0119", "CDISC-AD0042-B"
+        })
+        {
+            JsonNode t = ok(template(editor, id));
+            assertEquals(1, t.path("warnings").size(), id + ": " + t);
+            assertTrue(t.path("warnings").get(0).asString()
+                    .contains("(first: documentation/publisher-notes.md)"), t.toString());
+        }
+        // a family's own prefix, another id's tail, a letter before: no bare CDISC name
+        for (String id : new String[]
+        {
+                "CDISC-AD0043", "CDISC-SEND-0044", "CDISC-CG0045", "CDISC-AD0042"
+        })
+        {
+            assertEquals(0, ok(template(editor, id)).path("warnings").size(), id);
+        }
     }
 
 

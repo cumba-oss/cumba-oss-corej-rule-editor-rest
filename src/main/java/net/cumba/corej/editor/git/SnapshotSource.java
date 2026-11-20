@@ -20,6 +20,9 @@ import org.eclipse.jgit.treewalk.TreeWalk;
 public final class SnapshotSource implements CorpusSource
 {
 
+    /** The {@link #treeId} of a directory the commit does not hold. */
+    public static final String NO_TREE = "-";
+
     private final Repository repository;
 
     private final ObjectId commit;
@@ -93,6 +96,16 @@ public final class SnapshotSource implements CorpusSource
         }
         entries.sort(Comparator.comparing(TreeEntry::name));
         return entries;
+    }
+
+
+    @Override
+    public Optional<String> treeId(String aDirectory) throws IOException
+    {
+        try (TreeWalk tw = TreeWalk.forPath(repository, aDirectory, tree()))
+        {
+            return Optional.of(tw == null || !tw.isSubtree() ? NO_TREE : tw.getObjectId(0).name());
+        }
     }
 
 

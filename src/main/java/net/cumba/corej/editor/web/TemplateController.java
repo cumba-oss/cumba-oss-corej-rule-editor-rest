@@ -52,15 +52,16 @@ public class TemplateController
     }
 
     /** What a read of the view hands to the index, which is built outside the workspace lock. */
-    private record Looked(CorpusSource headSnapshot, String head)
+    private record Looked(CorpusSource headSnapshot, String head, List<String> familyIds)
     {
     }
 
     /**
      * {@code GET /api/templates/rule?id=&openIds=}: the check and docs texts of a new rule from the
      * general template, their paths and the scenario directory, and the warnings of the id check —
-     * an id named in a register, the documentation or the test sources may be a retired or reserved
-     * one.
+     * a letter code the family does not use, an id that differs from one of the family's checks
+     * only by dashes ({@link RuleTemplates#idWarnings}), and an id named in a register, the
+     * documentation or the test sources, which may be a retired or reserved one.
      *
      * @throws net.cumba.corej.editor.error.EditorException
      *             403 {@code READ_ONLY} for a read-only session; 409 {@code TAG_VIEW} while the
@@ -113,9 +114,18 @@ public class TemplateController
             {
                 throw Errors.ruleExists(id, scenarioDir);
             }
-            return new Looked(v.headSnapshot(), v.head());
+            List<String> familyIds = new ArrayList<>();
+            for (CorpusSource.TreeEntry e : source.list(CorpusLayout.CHECKS + "/" + family))
+            {
+                if (!e.directory() && CorpusLayout.isCheckFile(e.name()))
+                {
+                    familyIds.add(
+                            e.name().substring(0, e.name().length() - CorpusLayout.YAML.length()));
+                }
+            }
+            return new Looked(v.headSnapshot(), v.head(), familyIds);
         });
-        List<String> warnings = new ArrayList<>();
+        List<String> warnings = new ArrayList<>(RuleTemplates.idWarnings(id, looked.familyIds()));
         Optional<NamedIdIndex.Named> elsewhere = named.lookup(looked.headSnapshot(), looked.head(),
                 id);
         elsewhere.ifPresent(n -> warnings.add("This id is named in " + n.files() + " corpus "

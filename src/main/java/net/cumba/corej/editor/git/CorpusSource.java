@@ -28,4 +28,18 @@ public interface CorpusSource
 
     /** Whether a regular file exists at the path. */
     boolean exists(String aPath) throws IOException;
+
+
+    /**
+     * The content id of a directory's tree, when this source reads a commit: two equal ids mean two
+     * equal trees, whatever commit holds them; a directory the commit lacks has the id
+     * {@link SnapshotSource#NO_TREE}. Empty for a source without content ids (a working tree).
+     *
+     * @throws IOException
+     *             when the tree cannot be read
+     */
+    default Optional<String> treeId(String aDirectory) throws IOException
+    {
+        return Optional.empty();
+    }
 }

@@ -72,9 +72,10 @@ class RequestBodyXmlProbeTest
 {
 
     /**
-     * Measured 2026-11-20 (red 13): what each endpoint answers an XML body. Every one answers 400:
-     * no endpoint restricts {@code consumes}, so the registered XML converter
-     * ({@link #XML_READERS}) reads the body and refuses it; no entity is resolved.
+     * Measured 2026-11-20 (red 13; {@code /api/templates/strip} at its landing, 885298a): what each
+     * endpoint answers an XML body. Every one answers 400: no endpoint restricts {@code consumes},
+     * so the registered XML converter ({@link #XML_READERS}) reads the body and refuses it; no
+     * entity is resolved.
      */
     private static final Map<String, Integer> EXPECTED = new TreeMap<>(Map.ofEntries(
             Map.entry("POST /api/analyse", 400), Map.entry("POST /api/branches", 400),
@@ -86,7 +87,7 @@ class RequestBodyXmlProbeTest
             Map.entry("POST /api/cdt/splice", 400), Map.entry("POST /api/commit", 400),
             Map.entry("POST /api/discard", 400), Map.entry("POST /api/push", 400),
             Map.entry("POST /api/run", 400), Map.entry("POST /api/session/login", 400),
-            Map.entry("PUT /api/files/content", 400)));
+            Map.entry("POST /api/templates/strip", 400), Map.entry("PUT /api/files/content", 400)));
 
     /**
      * Measured 2026-11-20 (RV-P00 M1): the message converters that read {@code application/xml}. An
