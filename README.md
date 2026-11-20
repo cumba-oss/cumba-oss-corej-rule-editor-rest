@@ -11,7 +11,8 @@ An instance runs against **whatever repository it is configured for**, on Gitea 
 runnable bundle attached to the forge release (excluded via `excludeArtifacts` in the pom's
 `deploy-central` profile).
 
-**What it does:** login against the forge, one git workspace per user, branches / files /
+**What it does:** login against the forge, one shared object store for every reader and one git
+workspace per author (made by the author's first write), branches / tags / files /
 commit / push under the server-side rules, the Explorer tree and the search (free text + the
 semantic filters); and, through the engine's authoring API (`cumba-oss-corej-authoring`,
 `cumba-oss-corej-ruletest`, `PLAN-rule-authoring-api`), the analysis of a rule buffer with its
@@ -33,19 +34,83 @@ decides the mode:
 | probe result | mode |
 |---|---|
 | cannot read the repository (Gitea answers **404**, never 401) | login refused (`401 FORGE_REFUSED`) |
-| can read, cannot push — by role **or by token** | `READ_ONLY`: open, edit buffers, switch branches, delete a local branch holding nothing unpushed (its own clone only); save / commit / push answer `403 READ_ONLY` |
+| can read, cannot push — by role **or by token** | `READ_ONLY`: open, edit buffers, run them, switch to any branch **or tag** to review it (the session's view moves, nothing on disk); save / commit / push / delete branch answer `403 READ_ONLY` |
 | can read, role may push **and** the token passes the receive-pack probe | `EDIT` |
 
-Every authenticated user gets **their own clone** under `<editor.workspace-root>/<forge user id>/`,
-fetched with their own token, kept across sessions (the next session resumes the branch). A
-workspace untouched for `editor.workspace.retention-days` and holding nothing uncommitted or
-unpushed (on any branch, the default branch included) is deleted by the retention sweep; `0`
-disables the sweep, a negative value is refused at startup.
+The login is also authorised at git level: the forge's upload-pack advertisement must accept the
+user's own token (`401 FORGE_REFUSED` otherwise), and every session is probed again whenever the
+store holds content newer than its last successful probe covers, and after
+`editor.shared-store.reprobe-interval` (5 min). Only a definitive 401 / 403 / 404 ends a session; a
+forge that cannot answer keeps it on what its last probe covered for `probe-grace` (30 min), then
+`502 FORGE_UNAVAILABLE` until it answers.
+
+### Storage: one shared store, a workspace per author
+
+- **The shared store** `<editor.workspace-root>/.store.git` is ONE bare repository holding every
+  branch and tag of the bound repository, fetched with the requesting session's own token (none for
+  a public repository; no token is ever stored). **A user without write access costs the server no
+  storage of their own**: a read-only session — and an editor until their first write — reads the
+  tree of the branch or tag it looks at straight out of the store. A login creates nothing on disk.
+- **An author's workspace** `<editor.workspace-root>/<forge user id>/` appears with the author's
+  **first write** (save, commit, create branch …), on the branch in view. It holds the repository's
+  files once plus the author's own commits and borrows the whole history from the store
+  (`objects/info/alternates`, a relative path). It is kept across sessions (the next session
+  resumes the branch).
+- ⛔ **`.store.git` is not a cache.** It is append-only on purpose — workspaces borrow its objects.
+  **Never delete it while any workspace directory exists, and never run `git gc` / `repack` on
+  it**: either corrupts every workspace. The service never collects it (`fetch.autogc`, `gc.auto`
+  and `gc.autopacklimit` are off in it); it keeps everything ever fetched, one pack per fetch that
+  brought something, and the retention sweep logs its size and warns above
+  `editor.shared-store.warn-packs` (200).
+- **The cap** — `editor.workspace.max-count` (default **50**; `max-bytes`, default off), **read at
+  startup: restart the service to change it**. At the cap an author's first save evicts the least
+  recently used workspace that holds no unsaved work, was idle for `editor.workspace.evict-idle`
+  (1 h) and whose user is not logged in; with none evictable the save is refused before anything is
+  written (`503 WORKSPACE_CAPACITY`) and the edits stay in the author's browser tab.
+- **Two retentions**, both read at startup and measured from the last use; a workspace whose user
+  is logged in is never deleted:
+  - `editor.workspace.retention-clean` (default **1 day**): a workspace with nothing uncommitted
+    and nothing unpushed is deleted — it is a copy of what the forge has and comes back with the
+    next save;
+  - `editor.workspace.retention-with-work` (default **7 days**): **A workspace with unsaved
+    (uncommitted or unpushed) work is deleted after 7 days without use; that work is lost. Push
+    your work to keep it.** There is no backup and no restore.
+
+  `0` disables that retention; a negative value is refused at startup.
+  `editor.workspace.retention-days` is the deprecated name of `retention-clean` (in days), honoured
+  for one more release with a warning in the log. An installation that still sets
+  **`retention-days: 0`** — which meant "never delete" — keeps that meaning for unsaved work too:
+  `retention-with-work` is off there until it is set itself (the start-up log says so).
+  `GET /api/info` → `workspaceRetention` names both times in words; the SPA states the one for
+  unsaved work under its push actions.
+- **A removed workspace leaves a notice.** Eviction and retention write
+  `<editor.workspace-root>/.evicted/<forge user id>` before they delete: the user's next login
+  continues on the branch the workspace was on and is told when and why it went, and which unsaved
+  work was lost (`GET /api/session` → `notice`; an author's session only — a read-only session owns
+  no workspace). Until the notice is dismissed (`POST /api/session/notice/dismiss`) or the author
+  writes again, a save, commit, discard, push or update stamped for another branch is
+  `409 WORKSPACE_EVICTED` — never a silent write elsewhere — as long as the forge still has the
+  branch to continue on. Creating a new branch is never refused: it is the author's explicit
+  choice of where to write, and it makes the workspace again.
+- **Upgrading from a version that cloned per login:** once, right after the first fetch of the
+  shared store (for a private repository: the first login after the upgrade), every old workspace
+  that is clean and holds only commits that were on the forge is deleted — the read-only users'
+  clones in full — and the log names the workspaces kept because they hold work (they then fall
+  under `retention-with-work`). **The kept workspaces are marked as used at that moment, and the
+  retention sweep deletes nothing before this clean-up ran**: the seven days of a workspace with
+  work count from the upgrade, never from a last use before it. With anonymous mode on, the store
+  is fetched at start-up and the clean-up runs then. The marker
+  `<editor.workspace-root>/.p30-migrated` records that it ran.
+- **What is no workspace is left alone.** A numbered directory under the root without a repository
+  in it counts for no cap and is never swept, evicted or migrated (the user's first save replaces
+  it); a workspace that cannot be opened is kept, logged, and never stops a sweep, an eviction or
+  the clean-up.
 
 **Anonymous read** (`editor.anonymous.enabled`, default off) is an opt-in for a **public**
-repository only: a server-owned bare clone of the default branch is served read-only to requests
-without a session, from a commit snapshot; every refresh re-probes visibility and the mode switches
-itself off when the probe fails.
+repository only: the default branch's tree in the shared store is served read-only to requests
+without a session, from a commit snapshot; the store is then refreshed on a schedule
+(`editor.shared-store.refresh-interval`), every refresh re-probes visibility and the mode switches
+itself off when the probe fails (authenticated reading continues).
 
 ## Server-side rules (PLAN-rule-editor §5.8) — each has a test
 
@@ -82,8 +147,8 @@ itself off when the probe fails.
 - **Optimistic concurrency** — every mutating request carries the client's `branch` and `head`
   (and `blob` for a file write); a mismatch is `409 STALE` with the current `branch` / `head`,
   and the UI reloads. Every access to a workspace runs under its lock, reads included — waited
-  for at most `editor.limits.workspace-lock-wait`, then `503 WORKSPACE_BUSY` (a workspace the
-  retention sweep removed meanwhile is reopened once; removed again, `500 WORKSPACE_RETIRED`); even the commit
+  for at most `editor.limits.workspace-lock-wait`, then `503 WORKSPACE_BUSY` (a workspace that was
+  removed meanwhile is looked up once more; removed again, `500 WORKSPACE_RETIRED`); even the commit
   identity and the last-use marker a request records are written under it (a push saves the same
   `.git/config`). Nothing slow holds
   it: a run exports under it and runs outside it, the search index is prepared under it and built
@@ -91,14 +156,25 @@ itself off when the probe fails.
 - **Push is never forced** — `409 NON_FAST_FORWARD` offers *update from remote branch*.
 - **A conflicting merge is aborted** by resetting to the pre-merge HEAD, `409 MERGE_CONFLICT`
   naming the paths.
-- **Push status** — a branch is *unpushed* when HEAD is not reachable from its remote-tracking
-  ref, or there is no tracking ref and HEAD is not the SHA this server last pushed (kept in
-  `.git/config`, never in the tree). A branch the forge squash-merged and deleted therefore stops
-  counting as unpushed after a fetch with prune, and *delete branch* removes it.
-- **Transports time out** — every clone, fetch, push and ls-remote has
+- **Push status: "pushed" means "was on the forge"** — while a branch's remote-tracking ref
+  exists, the branch is *unpushed* when it is ahead of it. Without one (never pushed, or deleted on
+  the forge and pruned) it is pushed when HEAD is the SHA this server last pushed (kept in
+  `.git/config`, never in the tree), or every commit it has beyond the remote-tracking refs is in
+  the shared store's own object database (which holds only what was fetched from the forge), or its
+  net change is contained in the remote default branch (squash-merged). So a branch that was only
+  reviewed, or squash-merged, and deleted on the forge stops counting as unpushed after a fetch
+  with prune — *delete branch* removes it and it no longer keeps its workspace on disk — while a
+  commit made here is never taken for one that was on the forge.
+- **A workspace fetches through the store** — *Fetch*, create-branch and update-from-* refresh the
+  shared store on the session's own token and set the workspace's remote-tracking refs from what
+  the session may read; `origin` is the forge for pushes only. After a push the store is fetched at
+  once, so reviewers see the pushed commits.
+- **Tags are reviewable, never writable** — a switch to a tag (`kind: TAG`) moves the session's
+  view to the commit the tag peels to; every write is then `409 TAG_VIEW`.
+- **Transports time out** — every fetch, push and ls-remote has
   `editor.workspace.git-timeout` (60 s).
-- **Retention deletes under the lock** — the check "untouched, clean, nothing unpushed" and the
-  deletion happen in one lock hold; a workspace whose lock a request holds is kept.
+- **Retention and eviction delete under the lock** — the check and the deletion happen in one hold
+  of the workspace's lock; a workspace whose lock a request holds is kept.
 - **Request limits** — a request body above `editor.limits.max-request-bytes` (default four
   buffers) answers `413 TOO_LARGE` before anyone reads it; logins are limited to
   `editor.limits.logins-per-minute` per client (`429 RATE_LIMITED`); anonymous searches to

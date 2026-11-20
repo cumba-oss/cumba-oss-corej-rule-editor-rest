@@ -33,6 +33,32 @@ public interface ForgeClient
      */
     boolean canReceivePack(ForgeCredentials aCredentials, RepositoryCoordinates aRepository);
 
+    /**
+     * What a git-level read probe found. Only a DEFINITIVE answer refuses a token; a forge that
+     * cannot answer says nothing about it.
+     */
+    enum Probe
+    {
+        /** The forge served the advertisement: the token can fetch the repository. */
+        ALLOWED,
+        /** 401, 403 or 404: the token cannot fetch it (any more). */
+        REFUSED,
+        /** 5xx, 429, any other status, a timeout or an I/O failure: no answer either way. */
+        UNAVAILABLE
+    }
+
+    /**
+     * The upload-pack advertisement probe, the git-level twin of {@link #canReceivePack}:
+     * {@code GET <clone-url>/info/refs?service=git-upload-pack} with the token as basic auth. It is
+     * what authorises READING (PLAN-bugfix-rule-editor-no-storage-for-readonly 3.3): the API's
+     * {@code pull} flag describes the user's role, and readers share one object store, so each
+     * session proves with its own token — at login and again before newer content — that the forge
+     * would let it fetch. Measured 2026-11-19: Gitea answers a missing or bad token 401 and an
+     * invisible repository 404; GitHub answers a bad token 401 even for a public repository. Never
+     * throws: an unreachable forge is {@link Probe#UNAVAILABLE}.
+     */
+    Probe canUploadPack(ForgeCredentials aCredentials, RepositoryCoordinates aRepository);
+
 
     /**
      * The anonymous-visibility probe for the optional anonymous clone (§5.1.6):

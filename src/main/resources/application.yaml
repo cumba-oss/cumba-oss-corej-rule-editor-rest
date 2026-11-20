@@ -64,13 +64,36 @@ editor:
     type: gitea
     # Gitea: <host>/api/v1 ; GitHub: https://api.github.com
     api-url: https://forge.example.org/api/v1
-  # One clone per forge user id lives under here (§5.1.5). Must be writable by the service.
+  # The shared object store (.store.git, below) and one directory per AUTHOR — a forge user id that
+  # wrote something — live under here (§5.1.5). Must be writable by the service. A user who only
+  # reads, whatever their rights, has no directory here.
   workspace-root: ./workspaces
   workspace:
-    # A workspace untouched for this long AND holding nothing uncommitted or unpushed is deleted
-    # by the retention sweep (§5.1.5). 0 disables the sweep; a negative value is refused at
-    # startup.
-    retention-days: 90
+    # The cap on author workspaces (each holds the repository's files once). READ AT STARTUP —
+    # restart the service to change it. At the cap an author's first save evicts the least recently
+    # used workspace that holds no unsaved work, was idle for evict-idle and whose user is not
+    # logged in; when there is none, the save is refused (503 WORKSPACE_CAPACITY) and the edits stay
+    # in the author's browser tab. 0 = no limit.
+    max-count: 50
+    # The same cap in bytes over all author workspaces (the shared store and the transient run
+    # trees are not counted). READ AT STARTUP. 0 = no limit.
+    max-bytes: 0
+    # A workspace used within this time is never evicted for another author. READ AT STARTUP.
+    evict-idle: PT1H
+    # READ AT STARTUP. A workspace with NO unsaved work (nothing uncommitted, nothing unpushed) is
+    # deleted after this long without use: it is a copy of what the forge has and comes back with
+    # the author's next save. 0 keeps such workspaces. A negative value is refused at startup.
+    # (editor.workspace.retention-days, in days, is the deprecated name of this setting: honoured
+    # for one more release when set, with a warning in the log.)
+    retention-clean: P1D
+    # Read at startup. A workspace with unsaved (uncommitted or unpushed) work is deleted after
+    # this long without use; that work is lost. Push your work to keep it.
+    # The author is told at the next login which branches and how many files were lost. 0 never
+    # deletes unsaved work. A workspace whose user is logged in is never deleted.
+    # Not set here, so that the default (P7D) can give way to an installation's own
+    # `retention-days: 0`, which meant "never delete" and keeps meaning it for unsaved work.
+    # After an upgrade the time counts from the upgrade, never from a last use before it.
+    # retention-with-work: P7D
     # How often the retention sweep runs (ISO-8601 duration).
     retention-interval: PT6H
     # The EMPTY directory every clone's core.hooksPath names (§5.8.3); blank =
@@ -79,13 +102,36 @@ editor:
     hooks-dir:
     # The transport timeout of every clone, fetch, push and ls-remote (security review L11).
     git-timeout: PT60S
+  # The ONE object store every reader shares: <workspace-root>/.store.git, a bare repository
+  # holding every branch and tag of the repository above. Read-only users, and editors until
+  # their first write, read commit trees out of it and cost no disk of their own.
+  # ⛔ It is NOT a cache. It is append-only on purpose (workspaces borrow its objects): never run
+  # git gc / repack on it, and never delete it while any workspace directory exists.
+  shared-store:
+    # A login fetches from the forge when the last successful fetch is older than this.
+    max-age: PT1M
+    # A user's Fetch within this time of the last successful fetch is answered from the store as
+    # it is (many users cannot multiply fetches).
+    min-fetch-interval: PT30S
+    # How often the store is refreshed on a schedule — ONLY while the repository is served
+    # anonymously (below); a private repository is fetched by its users' own tokens alone.
+    # editor.anonymous.refresh-interval is the deprecated name of this setting: it is honoured
+    # for one more release unless this key is set.
+    refresh-interval: ${editor.anonymous.refresh-interval:PT10M}
+    # How long a session's read access is believed before the forge is asked again with the
+    # session's own token; and how long a session keeps reading what its last successful check
+    # covered while the forge cannot answer one.
+    reprobe-interval: PT5M
+    probe-grace: PT30M
+    # A commit's tree nobody read for this long is dropped from memory (re-made on the next read).
+    source-idle: PT2H
+    # The retention sweep warns when the store holds more pack files than this (0 = never).
+    warn-packs: 200
   anonymous:
-    # Opt-in for a PUBLIC repository only (RE-Q12, §5.1.6): a server-owned clone of the default
-    # branch is served read-only to unauthenticated users. Every refresh re-probes anonymous
-    # visibility and switches this off when the probe fails.
+    # Opt-in for a PUBLIC repository only (RE-Q12, §5.1.6): the default branch is served
+    # read-only to unauthenticated users, out of the shared store. Every refresh re-probes
+    # anonymous visibility and switches this off when the probe fails.
     enabled: false
-    # How often the anonymous clone is refreshed from the remote (ISO-8601 duration).
-    refresh-interval: PT10M
     # Anonymous searches per minute per client (beyond that 429 RATE_LIMITED; 0 = no limit),
     # and the most hits one anonymous search answers (security review L12).
     searches-per-minute: 30

@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.logging.LogRecord;
@@ -22,7 +24,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** §5.1.6: a bare clone, snapshot reads, re-probe on every refresh, self-disabling. */
+/**
+ * §5.1.6: snapshot reads out of the shared store, re-probe on every refresh, self-disabling — and
+ * the snapshot moves only in the mode's own refresh, after its own probe.
+ */
 class AnonymousCloneTest
 {
 
@@ -35,7 +40,7 @@ class AnonymousCloneTest
 
     private EditorProperties props;
 
-    private AnonymousClone clone;
+    private final List<SharedStore> stores = new ArrayList<>();
 
     @BeforeEach
     void setUp() throws IOException, GitAPIException
@@ -48,16 +53,30 @@ class AnonymousCloneTest
         props.getRepository().setAllowFile(true); // the fixture remote is file:// (L3: tests only)
         props.setWorkspaceRoot(tmp.resolve("workspaces").toString());
         props.getAnonymous().setEnabled(true);
+        // every refresh fetches (the default bound would answer a refresh from the store as it is)
+        props.getSharedStore().setMinFetchInterval(Duration.ZERO);
+    }
+
+
+    /** The mode over a store of its own, as the application wires them. */
+    private AnonymousClone newClone()
+    {
+        SharedStore store = new SharedStore(props);
+        stores.add(store);
+        return new AnonymousClone(props, forge, store, new RefTrees(store, props));
+    }
+
+
+    private Path storeDir()
+    {
+        return tmp.resolve("workspaces").resolve(SharedStore.DIR);
     }
 
 
     @AfterEach
     void tearDown()
     {
-        if (clone != null)
-        {
-            clone.stop();
-        }
+        stores.forEach(SharedStore::close);
         remote.close();
     }
 
@@ -65,7 +84,7 @@ class AnonymousCloneTest
     @Test
     void servesASnapshotOfTheRemoteHeadBranchAndFollowsIt() throws IOException, GitAPIException
     {
-        clone = new AnonymousClone(props, forge);
+        AnonymousClone clone = newClone();
         clone.start();
         assertTrue(clone.available());
         AnonymousClone.Snapshot s = clone.snapshot().orElseThrow();
@@ -79,10 +98,10 @@ class AnonymousCloneTest
         assertEquals(List.of("CDISC", "FDA"),
                 src.list(CorpusLayout.CHECKS).stream().map(CorpusSource.TreeEntry::name).toList());
         assertTrue(src.list("rules-src/nope").isEmpty());
-        assertTrue(
-                Files.isDirectory(
-                        tmp.resolve("workspaces").resolve(AnonymousClone.DIR).resolve("objects")),
-                "a bare clone, no working tree");
+        assertTrue(Files.isDirectory(storeDir().resolve("objects")),
+                "the shared bare store, no working tree");
+        assertFalse(Files.exists(tmp.resolve("workspaces").resolve(AnonymousClone.LEGACY_DIR)),
+                "no clone of the mode's own any more");
 
         remote.commitAndPush("main", Map.of(RemoteRepo.CHECK_F, "Core: newer\n"), "newer");
         assertEquals(s.commit(), clone.snapshot().orElseThrow().commit(), "until a refresh");
@@ -99,7 +118,7 @@ class AnonymousCloneTest
     @Test
     void switchesItselfOffWhenTheRepositoryStopsBeingPublic()
     {
-        clone = new AnonymousClone(props, forge);
+        AnonymousClone clone = newClone();
         clone.start();
         assertTrue(clone.available());
         forge.setAnonymouslyReadable(false);
@@ -118,11 +137,11 @@ class AnonymousCloneTest
     void disabledByConfigurationNeverProbesOrClones()
     {
         props.getAnonymous().setEnabled(false);
-        clone = new AnonymousClone(props, forge);
+        AnonymousClone clone = newClone();
         clone.start();
         clone.scheduledRefresh();
         assertFalse(clone.available());
-        assertFalse(Files.exists(tmp.resolve("workspaces").resolve(AnonymousClone.DIR)));
+        assertFalse(Files.exists(storeDir()));
     }
 
 
@@ -133,13 +152,12 @@ class AnonymousCloneTest
         // editor.anonymous.enabled=false (unreachable in production, start() and the schedule
         // guard it — but the public method must not switch the mode on)
         props.getAnonymous().setEnabled(false);
-        clone = new AnonymousClone(props, forge);
+        AnonymousClone clone = newClone();
         clone.start();
         clone.refresh();
         assertFalse(clone.available(), "the configuration decides, not the caller");
         assertTrue(clone.snapshot().isEmpty());
-        assertFalse(Files.exists(tmp.resolve("workspaces").resolve(AnonymousClone.DIR)),
-                "nothing probed or cloned");
+        assertFalse(Files.exists(storeDir()), "nothing probed or fetched");
         clone.scheduledRefresh();
         assertFalse(clone.available());
     }
@@ -150,23 +168,22 @@ class AnonymousCloneTest
     {
         remote.commitAndPush("release", Map.of("README.md", "# release\n"), "release branch");
         props.getRepository().setDefaultBranch("release");
-        clone = new AnonymousClone(props, forge);
+        AnonymousClone clone = newClone();
         clone.start();
         assertEquals("release", clone.snapshot().orElseThrow().branch());
         assertEquals(remote.tip("release"), clone.snapshot().orElseThrow().commit());
 
         props.getRepository().setDefaultBranch("nope");
-        AnonymousClone broken = new AnonymousClone(props, forge);
+        AnonymousClone broken = newClone();
         broken.start();
         assertFalse(broken.available(), "a missing branch logs and serves nothing");
-        broken.stop();
     }
 
 
     @Test
     void goingPrivateIsLoggedOnceAsTheModeSwitchesOff()
     {
-        clone = new AnonymousClone(props, forge);
+        AnonymousClone clone = newClone();
         clone.start();
         assertTrue(clone.available());
         forge.setAnonymouslyReadable(false);
@@ -185,16 +202,63 @@ class AnonymousCloneTest
 
 
     @Test
-    void stoppingReleasesTheClonesFiles() throws IOException
+    void anotherTriggersFetchNeverMovesWhatAnonymousReadersSee() throws IOException, GitAPIException
     {
-        clone = new AnonymousClone(props, forge);
+        // The exposure the facade must not open: the store is shared, and a signed-in user's fetch
+        // moves it at any time. The anonymous snapshot moves only in the mode's OWN refresh, after
+        // its own visibility probe - so a commit that reached the store after the repository
+        // turned private is never served anonymously.
+        AnonymousClone clone = newClone();
         clone.start();
-        String prefix = WorkspaceTest
-                .prefixOf(tmp.resolve("workspaces").resolve(AnonymousClone.DIR));
-        assertTrue(clone.snapshot().orElseThrow().source().exists(RemoteRepo.CHECK_A));
-        assertTrue(WorkspaceTest.openFilesUnder(prefix) > 0, "precondition: a pack is open");
-        clone.stop();
-        assertEquals(0, WorkspaceTest.openFilesUnder(prefix));
+        AnonymousClone.Snapshot before = clone.snapshot().orElseThrow();
+        forge.setAnonymouslyReadable(false); // the repository turns private ...
+        remote.commitAndPush("main", Map.of(RemoteRepo.CHECK_F, "Core: private now\n"), "private");
+        StoreState moved = stores.get(0).refreshNow(null); // ... and a signed-in user fetches
+        assertEquals(remote.tip("main"), moved.heads().get("main"), "the store has the commit");
+
+        assertEquals(before.commit(), clone.snapshot().orElseThrow().commit(),
+                "anonymous readers still see the commit the last probed refresh served");
+        clone.scheduledRefresh();
+        assertTrue(clone.snapshot().isEmpty(), "and nothing once the probe failed");
+    }
+
+
+    @Test
+    void theFormerCloneOfItsOwnIsRemovedAtStartUpWhateverTheMode() throws IOException
+    {
+        Path legacy = tmp.resolve("workspaces").resolve(AnonymousClone.LEGACY_DIR);
+        Files.createDirectories(legacy.resolve("objects").resolve("pack"));
+        Files.writeString(legacy.resolve("objects").resolve("pack").resolve("pack-1.pack"), "x");
+        props.getAnonymous().setEnabled(false);
+        AnonymousClone clone = newClone();
+        try (WorkspaceRetentionTest.LogCapture log = new WorkspaceRetentionTest.LogCapture(
+                AnonymousClone.class))
+        {
+            clone.start();
+            assertFalse(Files.exists(legacy), "131 MB of an upgraded instance, reclaimed");
+            assertEquals(1, log.records.size());
+            assertEquals(java.util.logging.Level.INFO, log.records.get(0).getLevel());
+        }
+    }
+
+
+    @Test
+    void theDeprecatedIntervalKeyIsNamedInTheStartUpLog()
+    {
+        props.getAnonymous().setEnabled(false);
+        props.getAnonymous().setRefreshInterval(Duration.ofMinutes(3));
+        AnonymousClone clone = newClone();
+        try (WorkspaceRetentionTest.LogCapture log = new WorkspaceRetentionTest.LogCapture(
+                AnonymousClone.class))
+        {
+            clone.start();
+            assertEquals(1, log.records.size());
+            assertEquals(java.util.logging.Level.WARNING, log.records.get(0).getLevel());
+            assertTrue(
+                    log.records.get(0).getMessage()
+                            .contains("editor.shared-store.refresh-interval"),
+                    log.records.get(0).getMessage());
+        }
     }
 
 
@@ -202,7 +266,7 @@ class AnonymousCloneTest
     void aFailedRefreshIsLoggedWithItsCause()
     {
         props.getRepository().setDefaultBranch("nope");
-        clone = new AnonymousClone(props, forge);
+        AnonymousClone clone = newClone();
         try (WorkspaceRetentionTest.LogCapture log = new WorkspaceRetentionTest.LogCapture(
                 AnonymousClone.class))
         {
@@ -213,8 +277,8 @@ class AnonymousCloneTest
             assertEquals(java.util.logging.Level.WARNING, r.getLevel());
             assertTrue(r.getMessage().startsWith("anonymous clone refresh failed: "),
                     r.getMessage());
-            assertTrue(r.getMessage().contains("refs/heads/nope"), r.getMessage());
-            assertInstanceOf(GitAPIException.class, r.getThrown());
+            assertTrue(r.getMessage().contains("the remote has no branch 'nope'"), r.getMessage());
+            assertInstanceOf(IOException.class, r.getThrown());
         }
     }
 }

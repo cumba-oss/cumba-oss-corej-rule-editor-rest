@@ -139,6 +139,46 @@ class GiteaClientTest
 
 
     @Test
+    void uploadPackProbeRefusesOnlyOnADefinitiveAnswerAndSendsBasicAuth() throws IOException
+    {
+        // PLAN-bugfix-rule-editor-no-storage-for-readonly 3.3: the read probe has THREE outcomes.
+        // Only 401 / 403 / 404 refuse a token (measured 2026-11-19: Gitea answers a bad token 401
+        // and an invisible repository 404); anything else says nothing about it.
+        String path = "/acme/rules.git/info/refs?service=git-upload-pack";
+        server.on(path, 200, "001e# service=git-upload-pack\n0000");
+        assertEquals(ForgeClient.Probe.ALLOWED, client.canUploadPack(CREDS, repo));
+        assertEquals(CREDS.basicAuthorization(), server.seen().get(0).header("Authorization"),
+                "the session's own token");
+        for (int refused : new int[]
+        {
+                401, 403, 404
+        })
+        {
+            server.on(path, refused, "");
+            assertEquals(ForgeClient.Probe.REFUSED, client.canUploadPack(CREDS, repo),
+                    "HTTP " + refused);
+        }
+        for (int noAnswer : new int[]
+        {
+                500, 502, 503, 429, 302, 400
+        })
+        {
+            server.on(path, noAnswer, "");
+            assertEquals(ForgeClient.Probe.UNAVAILABLE, client.canUploadPack(CREDS, repo),
+                    "HTTP " + noAnswer + " is no verdict on the token");
+        }
+        // and a forge that is not there at all: never an exception, never a refusal
+        String base;
+        try (FakeForgeServer gone = new FakeForgeServer())
+        {
+            base = gone.baseUrl();
+        }
+        assertEquals(ForgeClient.Probe.UNAVAILABLE, new GiteaClient(base + "/api/v1")
+                .canUploadPack(CREDS, RepositoryCoordinates.parse(base + "/a/b.git", true, false)));
+    }
+
+
+    @Test
     void anonymousProbeIsTrueOnlyFor200WithoutAuth()
     {
         String path = "/acme/rules.git/info/refs?service=git-upload-pack";

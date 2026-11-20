@@ -58,7 +58,7 @@ class XmlParserSourceGuardTest
     /**
      * Every Java file under {@code src/main/java} of this module (fewer: the scan lost its reach).
      */
-    private static final int MIN_MAIN_FILES = 75;
+    private static final int MIN_MAIN_FILES = 79;
 
     /** A main file the scan must have read. */
     private static final String MAIN_ANCHOR = "src/main/java/net/cumba/corej/editor/run/RunService.java";

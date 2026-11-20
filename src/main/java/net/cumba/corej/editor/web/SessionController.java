@@ -5,11 +5,13 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import java.io.IOException;
 import java.time.Duration;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.error.EditorException;
 import net.cumba.corej.editor.error.Errors;
 import net.cumba.corej.editor.forge.ForgeCredentials;
+import net.cumba.corej.editor.git.EvictionTombstones;
 import net.cumba.corej.editor.run.RateLimiter;
 import net.cumba.corej.editor.session.LoginService;
 import net.cumba.corej.editor.session.SessionCredentials;
@@ -41,6 +43,8 @@ public class SessionController
 
     private final LoginService logins;
 
+    private final EvictionTombstones tombstones;
+
     private final RateLimiter loginLimit;
 
     private final int loginsPerMinute;
@@ -50,14 +54,15 @@ public class SessionController
     private final ClientAddress clients;
 
     /**
-     * Creates the controller over the injected login service and client-address keying; the login
-     * limit per client and minute and the pre-login session lifetime (at least one second) come
-     * from {@code editor.limits}.
+     * Creates the controller over the injected login service, workspace tombstones and
+     * client-address keying; the login limit per client and minute and the pre-login session
+     * lifetime (at least one second) come from {@code editor.limits}.
      */
-    public SessionController(LoginService aLogins, EditorProperties aProperties,
-            ClientAddress aClients)
+    public SessionController(LoginService aLogins, EvictionTombstones aTombstones,
+            EditorProperties aProperties, ClientAddress aClients)
     {
         logins = aLogins;
+        tombstones = aTombstones;
         loginsPerMinute = aProperties.getLimits().getLoginsPerMinute();
         loginLimit = new RateLimiter(loginsPerMinute, Duration.ofMinutes(1));
         preLoginSeconds = (int) Math.clamp(
@@ -101,8 +106,9 @@ public class SessionController
     /**
      * {@code POST /api/session/login}: probes the forge with {@code login} and {@code token} (both
      * stripped), opens the session (edit mode needs push rights and a pushable token, else
-     * read-only), rotates the session id and the CSRF token, and prepares the workspace; answers
-     * the session's identity and mode.
+     * read-only) and rotates the session id and the CSRF token; answers the session's identity and
+     * mode, with the notice of a workspace the server removed, when there is one. No workspace is
+     * made: an editor's appears with their first write.
      *
      * @throws EditorException
      *             429 {@code RATE_LIMITED} beyond {@code editor.limits.logins-per-minute} per
@@ -134,7 +140,10 @@ public class SessionController
 
 
     /**
-     * {@code GET /api/session}: the session user's id, login, name, email, mode and default branch.
+     * {@code GET /api/session}: the session user's id, login, name, email, mode and default branch,
+     * and — until it is dismissed or the user writes again — the {@code notice} of a workspace of
+     * theirs the server removed: the branch it was on (where the session continues), when and why
+     * it went, and the unsaved work that was lost with it.
      *
      * @throws EditorException
      *             401 {@code UNAUTHENTICATED} without a session
@@ -163,9 +172,41 @@ public class SessionController
     }
 
 
-    private static Dtos.SessionInfo info(SessionUser aUser)
+    /**
+     * {@code POST /api/session/notice/dismiss}: the user has read the notice of their removed
+     * workspace; it is dropped, and with it the refusal of writes stamped for another branch
+     * ({@code 409 WORKSPACE_EVICTED}). Answers 204, with or without a notice.
+     *
+     * @throws EditorException
+     *             401 {@code UNAUTHENTICATED} without a session
+     * @throws IOException
+     *             when the notice cannot be removed
+     */
+    @PostMapping("/notice/dismiss")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Dismiss the notice of a workspace the server removed")
+    public void dismissNotice(@AuthenticationPrincipal @Nullable SessionUser aUser)
+        throws IOException
     {
+        if (aUser == null)
+        {
+            throw Errors.unauthenticated("no session");
+        }
+        tombstones.dismiss(aUser.id());
+    }
+
+
+    private Dtos.SessionInfo info(SessionUser aUser)
+    {
+        // an author's notice: a read-only session has no workspace to have lost (a user whose
+        // old per-login clone the retention removed is not told about a workspace they never used)
+        Dtos.WorkspaceNotice notice = aUser.canWrite()
+                ? tombstones.read(aUser.id())
+                        .map(t -> new Dtos.WorkspaceNotice(t.branch(), t.head(), t.at().toString(),
+                                t.reason(), t.lostBranches(), t.lostUncommitted()))
+                        .orElse(null)
+                : null;
         return new Dtos.SessionInfo(aUser.id(), aUser.login(), aUser.name(), aUser.email(),
-                aUser.mode(), aUser.defaultBranch());
+                aUser.mode(), aUser.defaultBranch(), notice);
     }
 }

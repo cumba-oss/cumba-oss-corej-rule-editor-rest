@@ -1,6 +1,7 @@
 package net.cumba.corej.editor.git;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -16,6 +17,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 import net.cumba.corej.editor.error.EditorException;
 import net.cumba.corej.editor.error.Errors;
 import org.eclipse.jgit.api.CreateBranchCommand.SetupUpstreamMode;
@@ -31,21 +33,34 @@ import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.ObjectInserter;
 import org.eclipse.jgit.lib.Ref;
+import org.eclipse.jgit.lib.RefUpdate;
+import org.eclipse.jgit.lib.ReflogEntry;
+import org.eclipse.jgit.lib.ReflogReader;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.lib.StoredConfig;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevTree;
 import org.eclipse.jgit.revwalk.RevWalk;
+import org.eclipse.jgit.revwalk.filter.RevFilter;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.PushResult;
 import org.eclipse.jgit.transport.RefSpec;
 import org.eclipse.jgit.transport.RemoteRefUpdate;
 import org.eclipse.jgit.treewalk.TreeWalk;
+import org.eclipse.jgit.treewalk.filter.TreeFilter;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One user's clone of the bound repository (§5.1.5) and every git operation the editor performs on
- * it (§5.2), under the §5.8 rules:
+ * One editor's working copy of the bound repository (§5.1.5) and every git operation the editor
+ * performs on it (§5.2). It is built ON THE SHARED STORE
+ * (PLAN-bugfix-rule-editor-no-storage-for-readonly 3.4): {@code objects/info/alternates} names the
+ * store's object directory by a RELATIVE path, so the workspace holds its files and its own commits
+ * and borrows the whole fetched history. It never fetches from the forge itself: a "fetch"
+ * refreshes the store and copies the store's branch heads into {@code refs/remotes/origin/*} (no
+ * object travels); {@code origin} stays the forge for pushes. ⛔ The store must therefore never lose
+ * an object ({@link SharedStore}), and the workspace must never collect either — its own garbage
+ * collection, the automatic one included, would COPY the borrowed history into the workspace — so
+ * {@code gc.auto} and {@code gc.autopacklimit} are 0 here too. The §5.8 rules:
  * <ul>
  * <li>created with {@code core.symlinks=false} and {@code core.hooksPath} pointing at an empty,
  * server-owned directory (§5.8.3). JGit runs repository hooks otherwise, so a planted
@@ -66,7 +81,7 @@ import org.jspecify.annotations.Nullable;
  * <li>the last pushed SHA per branch is recorded in {@code .git/config} (§5.2, review M5), so
  * nothing the editor keeps ever shows up in {@code git status};</li>
  * <li>every operation, reads included, runs under the workspace {@link #lock() lock} (§5.8.4);</li>
- * <li>every transport (clone, fetch, push) has a timeout (security review L11).</li>
+ * <li>every transport (the store's fetch, a push) has a timeout (security review L11).</li>
  * </ul>
  */
 public final class Workspace implements AutoCloseable
@@ -86,6 +101,10 @@ public final class Workspace implements AutoCloseable
 
     /** A marker under {@code .git/} whose mtime is the workspace's last use (retention). */
     static final String LAST_USED_MARKER = "cumba-editor-last-used";
+
+    /** How a reflog entry of a local branch starts when history was made on the branch HERE. */
+    private static final List<String> LOCAL_HISTORY = List.of("commit", "merge", "rebase",
+            "cherry-pick", "reset");
 
     /** The transport timeout when none is configured (seconds, JGit's unit). */
     public static final int DEFAULT_GIT_TIMEOUT_SECONDS = 60;
@@ -130,16 +149,19 @@ public final class Workspace implements AutoCloseable
 
     private final GitHook gitHook;
 
+    private final SharedStore store;
+
     private volatile boolean retired;
 
-    private Workspace(Path aDir, Git aGit, String aDefaultBranch, int aGitTimeoutSeconds,
-            GitHook aGitHook)
+    private Workspace(Path aDir, Git aGit, String aDefaultBranch, SharedStore aStore,
+            int aGitTimeoutSeconds, GitHook aGitHook)
     {
         gitHook = aGitHook;
         dir = aDir;
         git = aGit;
         repo = aGit.getRepository();
         defaultBranch = aDefaultBranch;
+        store = aStore;
         source = new WorkingTreeSource(aDir);
         gitTimeoutSeconds = aGitTimeoutSeconds;
     }
@@ -153,75 +175,89 @@ public final class Workspace implements AutoCloseable
 
 
     /**
-     * Clones the repository into a new workspace: {@code init}, the hardening config, a fetch of
-     * every branch, the default branch created tracking its remote, then a hard reset onto it.
+     * Builds a new workspace on the shared store, on the default branch at {@code aState}'s commit
+     * of it.
      *
-     * <p>
-     * ⚠ Not {@code checkout -b} after the fetch: with HEAD already pointing at the (unborn) branch
-     * of that name, JGit's two-tree checkout sees head == merge for every path and KEEPS the empty
-     * index, leaving the working tree empty. The one-tree checkout of a hard reset populates it
-     * unconditionally.
-     * </p>
-     *
-     * @param aCredentials
-     *            the user's token; null for a credential-free transport (tests use {@code file://})
+     * @see #create(Path, String, String, String, SharedStore, StoreState, Path, int)
      */
-    public static Workspace create(Path aDir, String aUrl, String aDefaultBranch,
-            @Nullable CredentialsProvider aCredentials, Path aHooksDir)
+    static Workspace create(Path aDir, String aUrl, String aDefaultBranch, SharedStore aStore,
+            StoreState aState, Path aHooksDir)
         throws IOException
     {
-        return create(aDir, aUrl, aDefaultBranch, aCredentials, aHooksDir,
+        return create(aDir, aUrl, aDefaultBranch, aDefaultBranch, aStore, aState, aHooksDir,
                 DEFAULT_GIT_TIMEOUT_SECONDS);
     }
 
 
     /**
-     * {@link #create(Path, String, String, CredentialsProvider, Path)} with a transport timeout.
+     * Builds a new workspace on the shared store: {@code init}, the hardening and no-collection
+     * config, the alternates file, the store's branch heads copied into
+     * {@code refs/remotes/origin/*}, {@code aStartBranch} created tracking its remote, then a hard
+     * reset onto it. Nothing is fetched and no object is copied: the commit is read through the
+     * alternates.
      *
+     * <p>
+     * ⚠ Not {@code checkout -b}: with HEAD already pointing at the (unborn) branch of that name,
+     * JGit's two-tree checkout sees head == merge for every path and KEEPS the empty index, leaving
+     * the working tree empty. The one-tree checkout of a hard reset populates it unconditionally.
+     * </p>
+     *
+     * @param aStartBranch
+     *            the branch the workspace starts on: what its session looks at
+     * @param aState
+     *            the store's state the session may read; the workspace's HEAD is this state's
+     *            commit of {@code aStartBranch}
      * @param aGitTimeoutSeconds
-     *            the timeout of every fetch and push of this workspace (security review L11)
+     *            the timeout of every push of this workspace (security review L11)
+     * @throws IOException
+     *             when {@code aState} lacks the start branch, or the workspace cannot be built
      */
     public static Workspace create(Path aDir, String aUrl, String aDefaultBranch,
-            @Nullable CredentialsProvider aCredentials, Path aHooksDir, int aGitTimeoutSeconds)
+            String aStartBranch, SharedStore aStore, StoreState aState, Path aHooksDir,
+            int aGitTimeoutSeconds)
         throws IOException
     {
-        return create(aDir, aUrl, aDefaultBranch, aCredentials, aHooksDir, aGitTimeoutSeconds,
-                NO_HOOK);
+        return create(aDir, aUrl, aDefaultBranch, aStartBranch, aStore, aState, aHooksDir,
+                aGitTimeoutSeconds, NO_HOOK);
     }
 
 
     /**
-     * {@link #create(Path, String, String, CredentialsProvider, Path, int)} with a {@link GitHook}
-     * (visible for tests, TS-12d), kept by the workspace for {@link #updateFrom}.
+     * {@link #create(Path, String, String, String, SharedStore, StoreState, Path, int)} with a
+     * {@link GitHook} (visible for tests, TS-12d), kept by the workspace for {@link #updateFrom}.
      */
     @SuppressWarnings("PMD.CloseResource") // owned by the returned Workspace, closed on failure
-    static Workspace create(Path aDir, String aUrl, String aDefaultBranch,
-            @Nullable CredentialsProvider aCredentials, Path aHooksDir, int aGitTimeoutSeconds,
+    static Workspace create(Path aDir, String aUrl, String aDefaultBranch, String aStartBranch,
+            SharedStore aStore, StoreState aState, Path aHooksDir, int aGitTimeoutSeconds,
             GitHook aGitHook)
         throws IOException
     {
+        if (aState.ref(RefKey.branch(aStartBranch)).isEmpty())
+        {
+            throw new IOException("the remote has no branch '" + aStartBranch + "'");
+        }
         Files.createDirectories(aDir);
         Git g = null;
         try
         {
-            g = Git.init().setDirectory(aDir.toFile()).setInitialBranch(aDefaultBranch).call();
+            // the alternates file must be there BEFORE the object database is first used: JGit
+            // reads it once per handle. So: init, close, write it, open again.
+            Git.init().setDirectory(aDir.toFile()).setInitialBranch(aStartBranch).call().close();
+            borrowFrom(aDir, aStore);
+            g = Git.open(aDir.toFile());
             StoredConfig c = g.getRepository().getConfig();
-            harden(c, aHooksDir);
+            configure(c, aHooksDir);
             c.setString("remote", ORIGIN, "url", aUrl);
             c.setString("remote", ORIGIN, "fetch", "+refs/heads/*:refs/remotes/" + ORIGIN + "/*");
             c.setString(EDITOR_SECTION, null, DEFAULT_BRANCH_KEY, aDefaultBranch);
             c.save();
-            g.fetch().setRemote(ORIGIN).setCredentialsProvider(aCredentials)
-                    .setRemoveDeletedRefs(true).setTimeout(aGitTimeoutSeconds).call();
-            if (g.getRepository().exactRef(remoteRef(aDefaultBranch)) == null)
-            {
-                throw new IOException("the remote has no branch '" + aDefaultBranch + "'");
-            }
+            Workspace ws = new Workspace(aDir, g, aDefaultBranch, aStore, aGitTimeoutSeconds,
+                    aGitHook);
+            ws.syncFrom(aState);
             aGitHook.before(OP_BRANCH_CREATE);
-            g.branchCreate().setName(aDefaultBranch).setStartPoint(ORIGIN + "/" + aDefaultBranch)
+            g.branchCreate().setName(aStartBranch).setStartPoint(ORIGIN + "/" + aStartBranch)
                     .setUpstreamMode(SetupUpstreamMode.TRACK).call();
-            g.reset().setMode(ResetType.HARD).setRef(Constants.R_HEADS + aDefaultBranch).call();
-            Workspace ws = new Workspace(aDir, g, aDefaultBranch, aGitTimeoutSeconds, aGitHook);
+            g.reset().setMode(ResetType.HARD).setRef(Constants.R_HEADS + aStartBranch).call();
             ws.touch();
             return ws;
         }
@@ -233,8 +269,33 @@ public final class Workspace implements AutoCloseable
         catch (GitAPIException | RuntimeException e)
         {
             closeQuietly(g);
-            throw new IOException("cloning " + aUrl + " failed: " + e.getMessage(), e);
+            throw new IOException("building the workspace failed: " + e.getMessage(), e);
         }
+    }
+
+
+    /**
+     * Writes {@code objects/info/alternates} of the repository in {@code aDir}, naming the shared
+     * store's object directory RELATIVE to the workspace's own (git resolves it from there), so the
+     * workspace root can be moved or mounted elsewhere as a whole:
+     * {@code ../../../.store.git/objects} for {@code <root>/<user id>/.git/objects}.
+     *
+     * @return whether the file was written (false: it was there already)
+     */
+    private static boolean borrowFrom(Path aDir, SharedStore aStore) throws IOException
+    {
+        Path objects = aDir.toAbsolutePath().normalize().resolve(Constants.DOT_GIT)
+                .resolve("objects");
+        Path alternates = objects.resolve("info").resolve("alternates");
+        if (Files.exists(alternates))
+        {
+            return false;
+        }
+        Path storeObjects = aStore.directory().toAbsolutePath().normalize().resolve("objects");
+        String relative = objects.relativize(storeObjects).toString().replace('\\', '/');
+        Files.createDirectories(alternates.getParent());
+        Files.writeString(alternates, relative + "\n", StandardCharsets.UTF_8);
+        return true;
     }
 
 
@@ -247,15 +308,24 @@ public final class Workspace implements AutoCloseable
     }
 
 
-    /** Opens an existing workspace, re-asserting the hardening config. */
-    public static Workspace open(Path aDir, Path aHooksDir) throws IOException
+    /** Opens an existing workspace, re-asserting its config. */
+    static Workspace open(Path aDir, SharedStore aStore, Path aHooksDir) throws IOException
     {
-        return open(aDir, aHooksDir, DEFAULT_GIT_TIMEOUT_SECONDS);
+        return open(aDir, aStore, aHooksDir, DEFAULT_GIT_TIMEOUT_SECONDS);
     }
 
 
-    /** {@link #open(Path, Path)} with a transport timeout (security review L11). */
-    public static Workspace open(Path aDir, Path aHooksDir, int aGitTimeoutSeconds)
+    /**
+     * Opens an existing workspace, re-asserting the hardening and no-collection config. A workspace
+     * from before the shared store (a full clone of its own, no alternates file) gets the
+     * alternates now: what later reaches the store is then visible to its merges, and nothing of
+     * its own is touched.
+     *
+     * @param aGitTimeoutSeconds
+     *            the timeout of every push of this workspace (security review L11)
+     */
+    public static Workspace open(Path aDir, SharedStore aStore, Path aHooksDir,
+            int aGitTimeoutSeconds)
         throws IOException
     {
         Git g = Git.open(aDir.toFile());
@@ -268,9 +338,16 @@ public final class Workspace implements AutoCloseable
                 throw new IOException(aDir.getFileName() + " is not an editor workspace (no "
                         + EDITOR_SECTION + "." + DEFAULT_BRANCH_KEY + ")");
             }
-            harden(c, aHooksDir);
+            if (borrowFrom(aDir, aStore))
+            {
+                // JGit reads the alternates once per handle: open a new one
+                g.close();
+                g = Git.open(aDir.toFile());
+                c = g.getRepository().getConfig();
+            }
+            configure(c, aHooksDir);
             c.save();
-            return new Workspace(aDir, g, def, aGitTimeoutSeconds, NO_HOOK);
+            return new Workspace(aDir, g, def, aStore, aGitTimeoutSeconds, NO_HOOK);
         }
         catch (IOException | RuntimeException e)
         {
@@ -280,7 +357,25 @@ public final class Workspace implements AutoCloseable
     }
 
 
-    private static void harden(StoredConfig aConfig, Path aHooksDir)
+    /**
+     * A workspace's own configuration, written at creation and re-asserted at every open: the
+     * hardening, and no garbage collection — a collection of a repository that borrows its history
+     * copies that history into it (measured: a 3 kB workspace grew past its 28 kB store), and JGit
+     * collects on its own after a merge.
+     */
+    private static void configure(StoredConfig aConfig, Path aHooksDir)
+    {
+        harden(aConfig, aHooksDir);
+        aConfig.setInt(SharedStore.GC_SECTION, null, SharedStore.AUTO_KEY, 0);
+        aConfig.setInt(SharedStore.GC_SECTION, null, SharedStore.AUTOPACKLIMIT_KEY, 0);
+    }
+
+
+    /**
+     * The hardening every repository this server owns carries (§5.8.3): no symlinks, and hooks read
+     * from the empty, server-owned directory.
+     */
+    static void harden(StoredConfig aConfig, Path aHooksDir)
     {
         aConfig.setBoolean("core", null, "symlinks", false);
         aConfig.setString("core", null, "hooksPath",
@@ -362,9 +457,103 @@ public final class Workspace implements AutoCloseable
     /** When the workspace was last used, by the marker's mtime (the directory's when absent). */
     public Instant lastUsed() throws IOException
     {
-        Path marker = repo.getDirectory().toPath().resolve(LAST_USED_MARKER);
-        Path probe = Files.exists(marker) ? marker : dir;
+        return lastUsed(dir);
+    }
+
+
+    /** {@link #lastUsed()} of the workspace in {@code aDir}, without opening it. */
+    static Instant lastUsed(Path aDir) throws IOException
+    {
+        Path marker = aDir.resolve(Constants.DOT_GIT).resolve(LAST_USED_MARKER);
+        Path probe = Files.exists(marker) ? marker : aDir;
         return Files.getLastModifiedTime(probe).toInstant();
+    }
+
+    /**
+     * What the workspace holds that the forge never had.
+     *
+     * @param unpushedBranches
+     *            the local branches with commits that were never on the forge
+     * @param uncommitted
+     *            how many files are changed and not committed
+     */
+    public record Work(List<String> unpushedBranches, int uncommitted)
+    {
+
+        public Work
+        {
+            unpushedBranches = List.copyOf(unpushedBranches);
+        }
+
+
+        /** Whether there is nothing: a workspace without work is a copy of the forge's content. */
+        public boolean none()
+        {
+            return unpushedBranches.isEmpty() && uncommitted == 0;
+        }
+    }
+
+    /**
+     * The work only this workspace holds: uncommitted changes (inside and outside the editable
+     * trees) and the branches {@link #unpushed} reports. Retention and eviction decide by it.
+     */
+    public Work work() throws IOException
+    {
+        return work(false);
+    }
+
+
+    /**
+     * {@link #work()}, for a workspace from before the shared store when {@code aLegacy} is set: a
+     * branch that {@link #unpushed} reports, but whose reflog shows that nothing was ever made on
+     * it here ({@link #onlyEverHeldFetchedCommits}), then counts as having been on the forge.
+     */
+    Work work(boolean aLegacy) throws IOException
+    {
+        List<String> unpushedBranches = new ArrayList<>();
+        for (Ref r : repo.getRefDatabase().getRefsByPrefix(Constants.R_HEADS))
+        {
+            String name = r.getName().substring(Constants.R_HEADS.length());
+            if (unpushed(name).unpushed() && !(aLegacy && onlyEverHeldFetchedCommits(r)))
+            {
+                unpushedBranches.add(name);
+            }
+        }
+        return new Work(unpushedBranches, status().paths().size());
+    }
+
+
+    /**
+     * Whether a local branch only ever held commits that were fetched: its reflog exists and holds
+     * no {@code commit}, {@code merge}, {@code rebase}, {@code cherry-pick} or {@code reset} entry
+     * — it was created from a remote branch and at most followed it. Such a branch was on the forge
+     * even when the forge squash- or rebase-merged it and deleted it since. A branch without a
+     * reflog proves nothing and answers false.
+     */
+    private boolean onlyEverHeldFetchedCommits(Ref aBranch) throws IOException
+    {
+        ReflogReader reader = repo.getRefDatabase().getReflogReader(aBranch);
+        List<ReflogEntry> entries = reader == null ? List.of() : reader.getReverseEntries();
+        if (entries.isEmpty())
+        {
+            return false;
+        }
+        for (ReflogEntry e : entries)
+        {
+            String comment = e.getComment();
+            if (comment == null || LOCAL_HISTORY.stream().anyMatch(comment::startsWith))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+
+    /** Whether the workspace holds {@link #work() work} the forge never had. */
+    boolean holdsWork() throws IOException
+    {
+        return !work().none();
     }
 
 
@@ -540,7 +729,25 @@ public final class Workspace implements AutoCloseable
     }
 
 
-    /** Push status of a local branch (review M5). */
+    /**
+     * Push status of a local branch (review M5; PLAN-bugfix-rule-editor-no-storage-for-readonly
+     * 3.4, RV-RO H3): "pushed" means <b>was on the forge</b>, decided in this order —
+     * <ol>
+     * <li>while the branch's tracking ref exists, the tracking status decides: ahead of it is
+     * unpushed (a colleague's force-push over the user's commit leaves that commit unpushed,
+     * whatever else knows it);</li>
+     * <li>without a tracking ref (never pushed, or the forge deleted the branch and a fetch pruned
+     * it) the branch is pushed when its head is recorded in the push ledger, or every commit it has
+     * beyond the remote-tracking refs is in the SHARED STORE's own object database — which holds
+     * only what was fetched from the forge. ⛔ Never asked of this workspace's object database: it
+     * sees the store through its alternates and would count every local commit;</li>
+     * <li>or when it was squash-merged: every path the branch changed since its merge base with the
+     * remote default branch holds the branch's content there;</li>
+     * <li>otherwise it is unpushed.</li>
+     * </ol>
+     * So a branch that was only switched to for a review and then deleted on the forge does not pin
+     * its workspace, and a user's own commit is never mistaken for one that was on the forge.
+     */
     public UnpushedInfo unpushed(String aBranch) throws IOException
     {
         ObjectId head = repo.resolve(Constants.R_HEADS + aBranch);
@@ -557,12 +764,97 @@ public final class Workspace implements AutoCloseable
                     tracking.getBehindCount(), commits);
         }
         String pushed = lastPushed(aBranch);
-        boolean unpushed = pushed == null || !pushed.equals(head.name());
-        ObjectId base = pushed == null ? repo.resolve(remoteRef(defaultBranch))
-                : ObjectId.fromString(pushed);
-        List<CommitInfo> commits = base == null || !repo.getObjectDatabase().has(base) ? List.of()
-                : commitsBetween(base, head);
-        return new UnpushedInfo(unpushed, false, commits.size(), 0, commits);
+        List<CommitInfo> own = head.name().equals(pushed) ? List.of()
+                : neverOnTheForge(head, pushed);
+        if (own.isEmpty() || squashMerged(head))
+        {
+            return new UnpushedInfo(false, false, 0, 0, List.of());
+        }
+        return new UnpushedInfo(true, false, own.size(), 0, own);
+    }
+
+
+    /**
+     * The commits of a branch head that were never on the forge, newest first: those beyond every
+     * remote-tracking ref and beyond the last pushed commit that the shared store's own object
+     * database lacks. Empty when everything the branch holds was fetched from the forge.
+     */
+    private List<CommitInfo> neverOnTheForge(ObjectId aHead, @Nullable String aPushed)
+        throws IOException
+    {
+        Optional<Repository> fetched = store.existing();
+        List<CommitInfo> own = new ArrayList<>();
+        try (RevWalk walk = new RevWalk(repo))
+        {
+            walk.markStart(walk.parseCommit(aHead));
+            for (Ref r : repo.getRefDatabase().getRefsByPrefix(Constants.R_REMOTES + ORIGIN + "/"))
+            {
+                ObjectId tip = r.getObjectId();
+                if (tip != null)
+                {
+                    walk.markUninteresting(walk.parseCommit(tip));
+                }
+            }
+            if (aPushed != null && repo.getObjectDatabase().has(ObjectId.fromString(aPushed)))
+            {
+                walk.markUninteresting(walk.parseCommit(ObjectId.fromString(aPushed)));
+            }
+            for (RevCommit c : walk)
+            {
+                // the STORE's repository: it has no alternates, so this is "fetched from the forge"
+                if (fetched.isEmpty() || !fetched.get().getObjectDatabase().has(c))
+                {
+                    own.add(new CommitInfo(c.getName(), c.getShortMessage(),
+                            c.getAuthorIdent().getName()));
+                }
+            }
+        }
+        return own;
+    }
+
+
+    /**
+     * Whether the remote default branch contains a branch's net change: every path that differs
+     * between the branch head and its merge base with the remote default branch holds the head's
+     * content (or is absent likewise) on the remote default branch.
+     */
+    private boolean squashMerged(ObjectId aHead) throws IOException
+    {
+        ObjectId tip = repo.resolve(remoteRef(defaultBranch));
+        if (tip == null)
+        {
+            return false;
+        }
+        try (RevWalk walk = new RevWalk(repo); TreeWalk trees = new TreeWalk(repo))
+        {
+            RevCommit head = walk.parseCommit(aHead);
+            RevCommit target = walk.parseCommit(tip);
+            walk.setRevFilter(RevFilter.MERGE_BASE);
+            walk.markStart(head);
+            walk.markStart(target);
+            RevCommit base = walk.next();
+            if (base == null)
+            {
+                return false;
+            }
+            trees.setRecursive(true);
+            trees.addTree(base.getTree());
+            trees.addTree(head.getTree());
+            trees.addTree(target.getTree());
+            trees.setFilter(TreeFilter.ANY_DIFF);
+            while (trees.next())
+            {
+                boolean changed = !trees.idEqual(0, 1)
+                        || trees.getRawMode(0) != trees.getRawMode(1);
+                boolean contained = trees.idEqual(1, 2)
+                        && trees.getRawMode(1) == trees.getRawMode(2);
+                if (changed && !contained)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
     }
 
 
@@ -629,21 +921,60 @@ public final class Workspace implements AutoCloseable
     // ---- network -------------------------------------------------------------------------
 
 
-    /** {@code git fetch --prune origin}. */
-    public void fetch(@Nullable CredentialsProvider aCredentials)
+    /**
+     * The workspace's {@code git fetch --prune origin}, THROUGH THE SHARED STORE: {@code aFetch}
+     * refreshes the store and answers the state this session may read, and the workspace's
+     * remote-tracking refs are set to that state's branch heads. No object travels — the workspace
+     * reads the store's through its alternates — and the workspace itself never talks to the forge
+     * here.
+     *
+     * @param aFetch
+     *            refreshes the store on the session's own token and answers the state the session
+     *            is authorised to read
+     */
+    public void fetch(Supplier<StoreState> aFetch) throws IOException
     {
-        try
+        syncFrom(aFetch.get());
+    }
+
+
+    /**
+     * Sets {@code refs/remotes/origin/*} to the branch heads of {@code aState} and removes the
+     * remote-tracking refs it lacks (the prune).
+     */
+    void syncFrom(StoreState aState) throws IOException
+    {
+        String prefix = Constants.R_REMOTES + ORIGIN + "/";
+        for (Ref r : repo.getRefDatabase().getRefsByPrefix(prefix))
         {
-            git.fetch().setRemote(ORIGIN).setCredentialsProvider(aCredentials)
-                    .setRemoveDeletedRefs(true).setTimeout(gitTimeoutSeconds).call();
+            String name = r.getName().substring(prefix.length());
+            if (!aState.heads().containsKey(name))
+            {
+                RefUpdate drop = repo.updateRef(r.getName());
+                drop.setForceUpdate(true);
+                requireUpdated(drop.delete(), r.getName());
+            }
         }
-        catch (TransportException e)
+        for (Map.Entry<String, ObjectId> h : aState.heads().entrySet())
         {
-            throw transport("fetch", e);
+            RefUpdate set = repo.updateRef(prefix + h.getKey());
+            set.setNewObjectId(h.getValue());
+            set.setForceUpdate(true);
+            set.setRefLogMessage("from the shared store", false);
+            requireUpdated(set.update(), prefix + h.getKey());
         }
-        catch (GitAPIException e)
+    }
+
+
+    private static void requireUpdated(RefUpdate.Result aResult, String aRef) throws IOException
+    {
+        switch (aResult)
         {
-            throw Errors.git("git fetch failed", e);
+        case NEW, FORCED, FAST_FORWARD, NO_CHANGE, RENAMED ->
+        {
+            // the ref is where it should be
+        }
+        default -> throw new IOException("updating " + aRef + " failed: " + aResult);
         }
     }
 
@@ -719,14 +1050,18 @@ public final class Workspace implements AutoCloseable
     // ---- branches ------------------------------------------------------------------------
 
 
-    /** Creates a branch from the (freshly fetched) remote default branch and checks it out. */
-    public void createBranch(String aName, @Nullable CredentialsProvider aCredentials)
-        throws IOException
+    /**
+     * Creates a branch from the (freshly fetched) remote default branch and checks it out.
+     *
+     * @param aFetch
+     *            as {@link #fetch}
+     */
+    public void createBranch(String aName, Supplier<StoreState> aFetch) throws IOException
     {
         requireBranchName(aName);
         requireNotDefault(aName);
         requireClean();
-        fetch(aCredentials);
+        fetch(aFetch);
         if (repo.exactRef(Constants.R_HEADS + aName) != null
                 || repo.exactRef(remoteRef(aName)) != null)
         {
@@ -809,15 +1144,18 @@ public final class Workspace implements AutoCloseable
      * Fetches and merges {@code origin/<aRemoteBranch>} into the current branch (update from
      * default / from the remote branch). A conflict or failure resets to the pre-merge HEAD — safe
      * only because the tree was clean — and is reported with the paths.
+     *
+     * @param aFetch
+     *            as {@link #fetch}
      */
-    public MergeOutcome updateFrom(String aRemoteBranch, @Nullable CredentialsProvider aCredentials)
+    public MergeOutcome updateFrom(String aRemoteBranch, Supplier<StoreState> aFetch)
         throws IOException
     {
         requireBranchName(aRemoteBranch);
         String current = currentBranch();
         requireNotDefault(current);
         requireClean();
-        fetch(aCredentials);
+        fetch(aFetch);
         Ref ref = repo.exactRef(remoteRef(aRemoteBranch));
         if (ref == null)
         {

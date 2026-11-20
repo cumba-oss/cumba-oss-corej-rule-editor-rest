@@ -4,18 +4,28 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.config.RepositoryCoordinates;
 import net.cumba.corej.editor.error.Errors;
 import net.cumba.corej.editor.forge.ForgeClient;
+import net.cumba.corej.editor.git.BranchInfo;
 import net.cumba.corej.editor.git.ChangedFile;
 import net.cumba.corej.editor.git.CommitInfo;
 import net.cumba.corej.editor.git.MergeOutcome;
 import net.cumba.corej.editor.git.PushOutcome;
+import net.cumba.corej.editor.git.RefKey;
+import net.cumba.corej.editor.git.StoreState;
+import net.cumba.corej.editor.git.TagInfo;
+import net.cumba.corej.editor.git.UnpushedInfo;
 import net.cumba.corej.editor.git.WorkTreeStatus;
+import net.cumba.corej.editor.git.Workspace;
 import net.cumba.corej.editor.session.SessionUser;
 import net.cumba.corej.editor.web.dto.Dtos;
+import org.eclipse.jgit.lib.ObjectId;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -25,20 +35,21 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The workspace's git surface (§5.2): status, branches, create / switch / delete, commit, discard,
- * push, update from default and from the remote branch. Every mutating endpoint checks the mode
- * (403 {@code READ_ONLY}) and the client's {@code {branch, head}} (409 {@code STALE}) before
- * acting, with two exceptions open to a read-only session (PLAN-rule-editor §5.1 item 6: a
- * read-only user may pick any branch to review it): {@code switch} checks only {@code {branch,
- * head}}, and {@code delete} checks neither — it touches only the user's own clone and refuses the
- * checked-out branch and a branch holding unpushed work. Every branch name is checked as a ref name
- * before JGit sees it (400 {@code BAD_REQUEST}, security review L6).
+ * The session's git surface (§5.2): status, branches and tags, create / switch / delete, commit,
+ * discard, push, update from default and from the remote branch. Every mutating endpoint checks the
+ * mode (403 {@code READ_ONLY}) and the client's {@code {branch, head}} (409 {@code STALE}) before
+ * acting, with one exception open to a read-only session (PLAN-rule-editor §5.1 item 6: a read-only
+ * user may pick any branch — and any tag — to review it): {@code switch}, which for such a session
+ * moves its VIEW and nothing on disk (PLAN-bugfix-rule-editor-no-storage-for-readonly 3.3). A
+ * read-only session owns no branch, so {@code delete} is refused for it like every other change.
+ * Every branch and tag name is checked as a ref name before JGit sees it (400 {@code BAD_REQUEST},
+ * security review L6).
  *
  * <p>
  * ⚠ {@code GET /api/branches?fetch=true} has a side effect, accepted on purpose (security review
- * INFO): it only refreshes the remote-tracking refs with the user's own token — no write, no merge
- * — so a cross-site top-level navigation that triggers it (a {@code SameSite=Lax} cookie is sent on
- * one) changes nothing the user owns.
+ * INFO): it only refreshes the shared store (and an editor's remote-tracking refs) with the user's
+ * own token — no write, no merge — so a cross-site top-level navigation that triggers it (a
+ * {@code SameSite=Lax} cookie is sent on one) changes nothing the user owns.
  * </p>
  */
 @RestController
@@ -69,12 +80,19 @@ public class RepositoryController
 
 
     /**
-     * {@code GET /api/status}: the current branch, HEAD, the default branch, whether the session is
-     * read-only, the uncommitted changes inside and outside the editable trees, and the branch's
-     * unpushed state.
+     * {@code GET /api/status}: what the session looks at — a branch, or a tag ({@code refKind}) —
+     * its head, the default branch and whether the session is read-only; for an editor who has a
+     * workspace and looks at a branch ({@code workspace: true}) also the uncommitted changes inside
+     * and outside the editable trees and the branch's unpushed state. A session that looks at the
+     * shared store (every read-only one, an editor on a tag, an editor before their first write)
+     * has nothing uncommitted and nothing unpushed.
      *
      * @throws net.cumba.corej.editor.error.EditorException
-     *             503 {@code WORKSPACE_BUSY}
+     *             404 {@code NOT_FOUND} when the branch or tag in view is gone from the forge (a
+     *             switch away from it is still accepted); 401 {@code FORGE_REFUSED} when the forge
+     *             refused the session's re-probe; 502 {@code FORGE_UNAVAILABLE} when it has not
+     *             confirmed the session's read access within the grace period; 503
+     *             {@code WORKSPACE_BUSY}
      * @throws IOException
      *             when the workspace cannot be read or written
      */
@@ -85,20 +103,62 @@ public class RepositoryController
             HttpServletRequest aRequest)
         throws IOException
     {
-        return access.workspace(aUser, aRequest, (ws, c) ->
+        return access.session(aUser, aRequest, (ws, here) ->
         {
             WorkTreeStatus st = ws.status();
             String branch = ws.currentBranch();
             return new Dtos.Status(branch, ws.head().name(), ws.defaultBranch(), !aUser.canWrite(),
-                    st.allowed(), st.ignored(), ws.unpushed(branch));
-        });
+                    st.allowed(), st.ignored(), ws.unpushed(branch), RefKey.Kind.BRANCH, true);
+        }, here -> new Dtos.Status(here.ref().name(), here.commit().name(), aUser.defaultBranch(),
+                !aUser.canWrite(), List.of(), List.of(), UnpushedInfo.NONE, here.ref().kind(),
+                false));
+    }
+
+
+    /** The branch picker's answer from where the session is. */
+    private Dtos.Branches branches(SessionUser aUser, HttpServletRequest aRequest)
+        throws IOException
+    {
+        return access.session(aUser, aRequest,
+                (ws, here) -> new Dtos.Branches(ws.currentBranch(), ws.defaultBranch(),
+                        ws.head().name(), ws.branches(),
+                        here.knownState().map(s -> tags(s, here.ref())).orElse(List.of())),
+                here ->
+                {
+                    RefKey ref = here.ref();
+                    StoreState state = here.state();
+                    String head = here.commit().name();
+                    List<BranchInfo> heads = new ArrayList<>();
+                    for (Map.Entry<String, ObjectId> h : new TreeMap<>(state.heads()).entrySet())
+                    {
+                        heads.add(new BranchInfo(h.getKey(), BranchInfo.Kind.REMOTE,
+                                h.getValue().name(), ref.equals(RefKey.branch(h.getKey())),
+                                aUser.defaultBranch().equalsIgnoreCase(h.getKey()), null));
+                    }
+                    return new Dtos.Branches(ref.name(), aUser.defaultBranch(), head, heads,
+                            tags(state, ref));
+                });
+    }
+
+
+    private static List<TagInfo> tags(StoreState aState, RefKey aView)
+    {
+        List<TagInfo> tags = new ArrayList<>();
+        for (Map.Entry<String, ObjectId> t : new TreeMap<>(aState.tags()).entrySet())
+        {
+            tags.add(new TagInfo(t.getKey(), t.getValue().name(),
+                    aView.equals(RefKey.tag(t.getKey()))));
+        }
+        return tags;
     }
 
 
     /**
-     * {@code GET /api/branches?fetch=}: the current branch, the default branch, HEAD and the local
-     * and remote branches; with {@code fetch=true} the remote-tracking refs are fetched and pruned
-     * first.
+     * {@code GET /api/branches?fetch=}: what the session looks at, the default branch, the head,
+     * the branches — an editor's local ones with their push status, else the repository's, all
+     * {@code REMOTE} — and the repository's tags, each at the commit it peels to. With
+     * {@code fetch=true} the shared store (and an editor's remote-tracking refs) is fetched and
+     * pruned first, on the session's own token.
      *
      * @throws net.cumba.corej.editor.error.EditorException
      *             502 {@code FORGE_UNAVAILABLE} when the fetch fails in transport; 503
@@ -108,21 +168,17 @@ public class RepositoryController
      */
     @GetMapping("/branches")
     @Operation(
-            summary = "Local and remote branches; fetch=true refreshes (and prunes) from the remote first")
+            summary = "Branches and tags; fetch=true refreshes (and prunes) from the remote first")
     public Dtos.Branches branches(@AuthenticationPrincipal SessionUser aUser,
             @RequestParam(name = "fetch", defaultValue = "false") boolean aFetch,
             HttpServletRequest aRequest)
         throws IOException
     {
-        return access.workspace(aUser, aRequest, (ws, c) ->
+        if (aFetch)
         {
-            if (aFetch)
-            {
-                ws.fetch(c.git());
-            }
-            return new Dtos.Branches(ws.currentBranch(), ws.defaultBranch(), ws.head().name(),
-                    ws.branches());
-        });
+            access.fetch(aUser, aRequest);
+        }
+        return branches(aUser, aRequest);
     }
 
 
@@ -148,55 +204,50 @@ public class RepositoryController
     {
         aUser.requireEditMode();
         requireName(aBody.name());
-        return access.workspace(aUser, aRequest, (ws, c) ->
-        {
-            ws.requireExpected(aBody.branch(), aBody.head());
-            ws.createBranch(aBody.name(), c.git());
-            return new Dtos.Branches(ws.currentBranch(), ws.defaultBranch(), ws.head().name(),
-                    ws.branches());
-        });
+        access.createBranch(aUser, aRequest, aBody.name(), aBody.branch(), aBody.head());
+        return branches(aUser, aRequest);
     }
 
 
     /**
-     * {@code POST /api/branches/switch}: checks out a local branch, or a remote one as a new
-     * tracking local branch, when the client's {@code {branch, head}} still hold and the tree is
-     * clean; answers the branches afterwards. Open to a read-only session too.
+     * {@code POST /api/branches/switch}: to a branch, or — {@code kind: TAG} — to a tag for review,
+     * when the client's {@code {branch, head}} is still where the session is; answers the branches
+     * afterwards. Open to a read-only session, whose VIEW moves: no local branch is made and
+     * nothing on disk changes. An editor's workspace checks a branch out (a remote one as a new
+     * tracking local branch; a clean tree needed); a switch to a tag leaves the workspace as it is
+     * and makes every write {@code 409 TAG_VIEW} until the session is back on a branch.
      *
      * @throws net.cumba.corej.editor.error.EditorException
      *             400 {@code BAD_REQUEST} for a missing or invalid name; 409 {@code STALE}; 409
-     *             {@code DIRTY_TREE}; 404 {@code NOT_FOUND} for an unknown branch; 503
+     *             {@code DIRTY_TREE}; 404 {@code NOT_FOUND} for an unknown branch or tag; 503
      *             {@code WORKSPACE_BUSY}
      * @throws IOException
      *             when the workspace cannot be read or written
      */
     @PostMapping("/branches/switch")
-    @Operation(summary = "Check out a local or remote branch (clean tree required)")
+    @Operation(
+            summary = "Switch to a branch, or to a tag for review (kind: TAG); a read-only session's view moves, nothing on disk")
     public Dtos.Branches switchTo(@AuthenticationPrincipal SessionUser aUser,
             @RequestBody Dtos.SwitchBranch aBody, HttpServletRequest aRequest)
         throws IOException
     {
         requireName(aBody.name());
-        return access.workspace(aUser, aRequest, (ws, c) ->
-        {
-            ws.requireExpected(aBody.branch(), aBody.head());
-            ws.switchBranch(aBody.name());
-            return new Dtos.Branches(ws.currentBranch(), ws.defaultBranch(), ws.head().name(),
-                    ws.branches());
-        });
+        Workspace.requireBranchName(aBody.name());
+        access.switchTo(aUser, aRequest, aBody.target(), aBody.branch(), aBody.head());
+        return branches(aUser, aRequest);
     }
 
 
     /**
-     * {@code POST /api/branches/delete}: deletes a local branch that holds nothing unpushed, with
-     * its tracking configuration; answers the branches afterwards. Unlike the other mutating
-     * endpoints it checks neither the session's mode nor the client's {@code {branch, head}}: open
-     * to a read-only session, which can remove the local branches its switches created.
+     * {@code POST /api/branches/delete}: deletes a local branch of the editor's workspace that
+     * holds nothing unpushed, with its tracking configuration; answers the branches afterwards. It
+     * does not check the client's {@code {branch, head}}. A read-only session owns no branch — its
+     * switches make none — and is refused.
      *
      * @throws net.cumba.corej.editor.error.EditorException
-     *             400 {@code BAD_REQUEST} for a missing or invalid name; 409 {@code CURRENT_BRANCH}
-     *             for the checked-out branch; 404 {@code NOT_FOUND} without such a local branch;
-     *             409 {@code UNPUSHED}; 503 {@code WORKSPACE_BUSY}
+     *             403 {@code READ_ONLY}; 400 {@code BAD_REQUEST} for a missing or invalid name; 409
+     *             {@code CURRENT_BRANCH} for the checked-out branch; 404 {@code NOT_FOUND} without
+     *             such a local branch; 409 {@code UNPUSHED}; 503 {@code WORKSPACE_BUSY}
      * @throws IOException
      *             when the workspace cannot be read or written
      */
@@ -207,13 +258,10 @@ public class RepositoryController
             @RequestBody Dtos.DeleteBranch aBody, HttpServletRequest aRequest)
         throws IOException
     {
+        aUser.requireEditMode();
         requireName(aBody.name());
-        return access.workspace(aUser, aRequest, (ws, c) ->
-        {
-            ws.deleteBranch(aBody.name());
-            return new Dtos.Branches(ws.currentBranch(), ws.defaultBranch(), ws.head().name(),
-                    ws.branches());
-        });
+        access.dropBranch(aUser, aRequest, aBody.name());
+        return branches(aUser, aRequest);
     }
 
 
@@ -241,9 +289,8 @@ public class RepositoryController
         {
             throw Errors.badRequest("a commit message is required");
         }
-        return access.workspace(aUser, aRequest, (ws, c) ->
+        return access.change(aUser, aRequest, aBody.branch(), aBody.head(), (ws, c) ->
         {
-            ws.requireExpected(aBody.branch(), aBody.head());
             CommitInfo commit = ws.commit(aBody.message().strip(), aUser.name(), aUser.email());
             return new Dtos.Committed(commit, ws.currentBranch(), ws.head().name());
         });
@@ -276,9 +323,8 @@ public class RepositoryController
         {
             throw Errors.badRequest("the confirmed paths are required");
         }
-        return access.workspace(aUser, aRequest, (ws, c) ->
+        return access.change(aUser, aRequest, aBody.branch(), aBody.head(), (ws, c) ->
         {
-            ws.requireExpected(aBody.branch(), aBody.head());
             List<ChangedFile> discarded = ws.discard(paths);
             return new Dtos.Discarded(discarded, ws.currentBranch(), ws.head().name());
         });
@@ -287,7 +333,9 @@ public class RepositoryController
 
     /**
      * {@code POST /api/push}: pushes the current branch, never forced, and answers the push outcome
-     * with the forge's create-pull-request link against the default branch.
+     * with the forge's create-pull-request link against the default branch. Afterwards the shared
+     * store is fetched on the pusher's token, so reviewers see the pushed commits at once (a
+     * failure of that fetch is logged, the push stands).
      *
      * @throws net.cumba.corej.editor.error.EditorException
      *             403 {@code READ_ONLY}; 409 {@code STALE}; 409 {@code DEFAULT_BRANCH}; 409
@@ -304,13 +352,15 @@ public class RepositoryController
         throws IOException
     {
         aUser.requireEditMode();
-        return access.workspace(aUser, aRequest, (ws, c) ->
+        Dtos.Pushed pushed = access.change(aUser, aRequest, aBody.branch(), aBody.head(), (ws, c) ->
         {
-            ws.requireExpected(aBody.branch(), aBody.head());
             PushOutcome out = ws.push(c.git());
             return new Dtos.Pushed(out,
                     forge.pullRequestUrl(repository, ws.defaultBranch(), out.branch()));
         });
+        // outside the workspace's lock: the store learns the pushed commits now
+        access.afterPush(aRequest);
+        return pushed;
     }
 
 
@@ -335,10 +385,9 @@ public class RepositoryController
         throws IOException
     {
         aUser.requireEditMode();
-        return access.workspace(aUser, aRequest, (ws, c) ->
+        return access.change(aUser, aRequest, aBody.branch(), aBody.head(), (ws, c) ->
         {
-            ws.requireExpected(aBody.branch(), aBody.head());
-            MergeOutcome out = ws.updateFrom(ws.defaultBranch(), c.git());
+            MergeOutcome out = ws.updateFrom(ws.defaultBranch(), access.fetcher(aRequest));
             return new Dtos.Updated(out, ws.currentBranch(), ws.head().name());
         });
     }
@@ -365,10 +414,9 @@ public class RepositoryController
         throws IOException
     {
         aUser.requireEditMode();
-        return access.workspace(aUser, aRequest, (ws, c) ->
+        return access.change(aUser, aRequest, aBody.branch(), aBody.head(), (ws, c) ->
         {
-            ws.requireExpected(aBody.branch(), aBody.head());
-            MergeOutcome out = ws.updateFrom(ws.currentBranch(), c.git());
+            MergeOutcome out = ws.updateFrom(ws.currentBranch(), access.fetcher(aRequest));
             return new Dtos.Updated(out, ws.currentBranch(), ws.head().name());
         });
     }

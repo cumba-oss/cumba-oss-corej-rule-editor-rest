@@ -20,15 +20,13 @@ import net.cumba.corej.editor.engine.EngineStore;
 import net.cumba.corej.editor.engine.PackageStandards;
 import net.cumba.corej.editor.engine.RuleAnalyser;
 import net.cumba.corej.editor.error.EditorException;
-import net.cumba.corej.editor.forge.ForgeCredentials;
-import net.cumba.corej.editor.git.AnonymousClone;
 import net.cumba.corej.editor.git.WorkspaceService;
 import net.cumba.corej.editor.run.RunService;
 import net.cumba.corej.editor.session.AccessMode;
-import net.cumba.corej.editor.session.SessionCredentials;
 import net.cumba.corej.editor.session.SessionUser;
 import net.cumba.corej.editor.testing.FakeForge;
 import net.cumba.corej.editor.testing.RemoteRepo;
+import net.cumba.corej.editor.testing.Stores;
 import net.cumba.corej.editor.testing.TestStore;
 import net.cumba.corej.editor.web.dto.Dtos;
 import org.junit.jupiter.api.Test;
@@ -99,6 +97,11 @@ class EngineControllerTest
 
         final EngineController controller;
 
+        /**
+         * Never fetched in these tests (nothing to release), closed with the fixture all the same.
+         */
+        private final Stores stores;
+
         Fixture() throws IOException
         {
             EditorProperties props = new EditorProperties();
@@ -106,12 +109,12 @@ class EngineControllerTest
             props.setWorkspaceRoot(tmp.resolve("workspaces").toString());
             props.getLimits().setMaxBufferBytes(MAX);
             standards = new PackageStandards();
-            WorkspaceService workspaces = new WorkspaceService(props);
+            stores = Stores.of(props);
+            WorkspaceService workspaces = stores.workspaces(props);
             runs = new RunService(props, store, standards, workspaces);
             clients = new ClientAddress(props);
             // anonymous reads are off: an AnonymousClone that is never started serves nothing
-            Access access = new Access(workspaces, new AnonymousClone(props, new FakeForge()),
-                    props);
+            Access access = stores.access(props, workspaces, new FakeForge());
             controller = new EngineController(access, new RuleAnalyser(store, standards),
                     new CorpusAnalysisIndex(store, standards), store, runs, props, clients);
         }
@@ -122,6 +125,7 @@ class EngineControllerTest
         {
             standards.close();
             store.close();
+            stores.close();
         }
     }
 
@@ -305,35 +309,39 @@ class EngineControllerTest
             props.getRepository().setUrl(remote.url());
             props.getRepository().setAllowFile(true); // the fixture remote is file:// (L3)
             props.setWorkspaceRoot(tmp.resolve("ws-related").toString());
-            WorkspaceService workspaces = new WorkspaceService(props);
-            try (EngineStore store = new EngineStore((Path) null);
+            try (Stores stores = Stores.of(props);
+                    EngineStore store = new EngineStore((Path) null);
                     PackageStandards standards = new PackageStandards())
             {
-                EngineController controller = new EngineController(
-                        new Access(workspaces, new AnonymousClone(props, new FakeForge()), props),
-                        new RuleAnalyser(store, standards),
-                        new CorpusAnalysisIndex(store, standards), store,
-                        new RunService(props, store, standards, workspaces), props,
-                        new ClientAddress(props));
-                // a check that does not parse: summarised, but without a check document
-                String broken = "CDISC-CG9999";
-                Files.writeString(workspaces.workspace(USER.id(), "main", null).directory()
-                        .resolve(CorpusLayout.checkPath("CDISC", broken)), "Core: [\n");
-                MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/related");
-                MockHttpSession session = new MockHttpSession();
-                session.setAttribute(SessionCredentials.ATTRIBUTE,
-                        new SessionCredentials(new ForgeCredentials("mw", "token")));
-                request.setSession(session);
-                Dtos.Related unknown = controller.related(USER, "CDISC-ZZ0001", request);
-                assertEquals("CDISC-ZZ0001", unknown.rule());
-                assertEquals(List.of(), unknown.related());
-                assertEquals("main", unknown.branch());
-                Dtos.Related unreadable = controller.related(USER, broken, request);
-                assertEquals(List.of(), unreadable.related());
-            }
-            finally
-            {
-                workspaces.closeAll();
+                WorkspaceService workspaces = stores.workspaces(props);
+                try
+                {
+                    EngineController controller = new EngineController(
+                            stores.access(props, workspaces, new FakeForge()),
+                            new RuleAnalyser(store, standards),
+                            new CorpusAnalysisIndex(store, standards), store,
+                            new RunService(props, store, standards, workspaces), props,
+                            new ClientAddress(props));
+                    // a check that does not parse: summarised, but without a check document
+                    String broken = "CDISC-CG9999";
+                    Files.writeString(workspaces.workspace(USER.id(), "main", null).directory()
+                            .resolve(CorpusLayout.checkPath("CDISC", broken)), "Core: [\n");
+                    MockHttpServletRequest request = new MockHttpServletRequest("GET",
+                            "/api/related");
+                    MockHttpSession session = new MockHttpSession();
+                    Stores.logIn(session, "mw", "main");
+                    request.setSession(session);
+                    Dtos.Related unknown = controller.related(USER, "CDISC-ZZ0001", request);
+                    assertEquals("CDISC-ZZ0001", unknown.rule());
+                    assertEquals(List.of(), unknown.related());
+                    assertEquals("main", unknown.branch());
+                    Dtos.Related unreadable = controller.related(USER, broken, request);
+                    assertEquals(List.of(), unreadable.related());
+                }
+                finally
+                {
+                    workspaces.closeAll();
+                }
             }
         }
     }

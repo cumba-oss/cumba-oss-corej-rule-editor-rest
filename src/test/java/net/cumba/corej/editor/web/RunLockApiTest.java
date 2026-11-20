@@ -178,8 +178,10 @@ class RunLockApiTest
     void aWorkspaceLockedTooLongAnswersBusy() throws Exception
     {
         MockHttpSession s = login(mvc, "mw", FakeForge.WRITE_TOKEN);
-        Workspace ws = workspaces.peek(FakeForge.WRITER.id());
-        assertNotNull(ws);
+        // neither a login nor a read makes a workspace
+        // (PLAN-bugfix-rule-editor-no-storage-for-readonly): the editor's first write does — here
+        // the test stands in for it
+        Workspace ws = workspaces.workspace(FakeForge.WRITER.id(), RemoteRepo.DEFAULT_BRANCH, null);
         // review drift: the identity and the last-use marker were written BEFORE the lock
         Path config = ws.directory().resolve(".git/config");
         Path marker = ws.directory().resolve(".git/cumba-editor-last-used");

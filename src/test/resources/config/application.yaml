@@ -7,10 +7,16 @@
 #   the per-client login limit (security review L9) is off here; LimitsApiTest turns it on.
 # * No context seeds a metadata store (no test reaches the network): StoreSeedingApiTest turns
 #   it on with a fake source.
+# * The fixtures push to the remote and expect the very next fetch to bring it: the shared store's
+#   freshness bounds are zero here, so every trigger fetches; SharedStoreTest proves the bounds
+#   themselves with a clock of its own.
 editor:
   repository:
     allow-http: true
     allow-file: true
+  shared-store:
+    max-age: PT0S
+    min-fetch-interval: PT0S
   limits:
     logins-per-minute: 0
   store:

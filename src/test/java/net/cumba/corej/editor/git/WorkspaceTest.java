@@ -19,7 +19,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -32,6 +34,7 @@ import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.api.errors.WrongRepositoryStateException;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.StoredConfig;
+import org.eclipse.jgit.revwalk.RevCommit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,13 +54,26 @@ class WorkspaceTest
 
     private Workspace ws;
 
+    /** The shared store every workspace of a test is built on, beside them under the temp root. */
+    private SharedStore store;
+
+    /** A workspace's fetch: ask the remote now, through the store. */
+    private StoreState forge()
+    {
+        return store.refreshNow(null);
+    }
+
+
     @BeforeEach
     void setUp() throws IOException, GitAPIException
     {
         remote = RemoteRepo.create(tmp.resolve("remote"));
         hooks = Files.createDirectories(tmp.resolve("hooks-disabled"));
-        ws = Workspace.create(tmp.resolve("ws"), remote.url(), RemoteRepo.DEFAULT_BRANCH, null,
-                hooks);
+        store = new SharedStore(tmp.resolve(SharedStore.DIR), remote.url(), hooks,
+                Workspace.DEFAULT_GIT_TIMEOUT_SECONDS, Duration.ofSeconds(20),
+                InstantSource.system(), SharedStore.NO_HOOK);
+        ws = Workspace.create(tmp.resolve("ws"), remote.url(), RemoteRepo.DEFAULT_BRANCH, store,
+                store.refreshNow(null), hooks);
     }
 
 
@@ -65,6 +81,7 @@ class WorkspaceTest
     void tearDown()
     {
         ws.close();
+        store.close();
         remote.close();
     }
 
@@ -92,7 +109,7 @@ class WorkspaceTest
 
     private void onFeatureWithOneCommit() throws IOException
     {
-        ws.createBranch("feature", null);
+        ws.createBranch("feature", this::forge);
         ws.write(RemoteRepo.CHECK_A, "Core:\n  Id: \"CDISC-AD0001\"\nDescription: \"edited\"\n"
                 .getBytes(StandardCharsets.UTF_8), blob(RemoteRepo.CHECK_A));
         ws.commit("edit A", "Michael", "mw@example.test");
@@ -132,12 +149,12 @@ class WorkspaceTest
             c.unset("core", null, "hooksPath");
             c.save();
         }
-        ws = Workspace.open(tmp.resolve("ws"), hooks);
+        ws = Workspace.open(tmp.resolve("ws"), store, hooks);
         StoredConfig c = Git.open(ws.directory().toFile()).getRepository().getConfig();
         assertFalse(c.getBoolean("core", null, "symlinks", true));
         assertEquals(hooks.toAbsolutePath().toString(), c.getString("core", null, "hooksPath"));
         assertEquals("main", ws.defaultBranch());
-        assertThrows(IOException.class, () -> Workspace.open(remote.seedDir(), hooks),
+        assertThrows(IOException.class, () -> Workspace.open(remote.seedDir(), store, hooks),
                 "a plain clone is not a workspace");
     }
 
@@ -145,8 +162,8 @@ class WorkspaceTest
     @Test
     void createFailsWhenTheRemoteLacksTheDefaultBranch()
     {
-        IOException e = assertThrows(IOException.class,
-                () -> Workspace.create(tmp.resolve("ws2"), remote.url(), "nope", null, hooks));
+        IOException e = assertThrows(IOException.class, () -> Workspace.create(tmp.resolve("ws2"),
+                remote.url(), "nope", store, store.refreshNow(null), hooks));
         assertTrue(e.getMessage().contains("nope"), e.getMessage());
     }
 
@@ -160,8 +177,8 @@ class WorkspaceTest
                 () -> ws.write(RemoteRepo.CHECK_A, new byte[0], blob(RemoteRepo.CHECK_A)));
         refused("DEFAULT_BRANCH", () -> ws.commit("x", "a", "a@b"));
         refused("DEFAULT_BRANCH", () -> ws.push(null));
-        refused("DEFAULT_BRANCH", () -> ws.updateFrom("main", null));
-        refused("DEFAULT_BRANCH", () -> ws.createBranch("main", null));
+        refused("DEFAULT_BRANCH", () -> ws.updateFrom("main", this::forge));
+        refused("DEFAULT_BRANCH", () -> ws.createBranch("main", this::forge));
         assertTrue(ws.status().isClean(), "nothing was written");
     }
 
@@ -171,12 +188,14 @@ class WorkspaceTest
     @Test
     void saveCommitPushRoundTripWithTheThreeDirtyStates() throws IOException
     {
-        ws.createBranch("feature", null);
+        ws.createBranch("feature", this::forge);
         assertEquals("feature", ws.currentBranch());
         assertEquals(remote.tip("main"), ws.head(), "created from the remote default branch");
         UnpushedInfo fresh = ws.unpushed("feature");
         assertFalse(fresh.hasTrackingRef());
-        assertTrue(fresh.unpushed(), "a branch the remote lacks counts as unpushed");
+        assertFalse(fresh.unpushed(),
+                "a new branch without a commit holds nothing the forge lacks: its head IS the "
+                        + "remote default branch's");
         assertEquals(0, fresh.aheadCount());
 
         String before = blob(RemoteRepo.CHECK_A);
@@ -219,7 +238,7 @@ class WorkspaceTest
     @Test
     void writeIsRefusedOnAStaleOrWrongBlob() throws IOException
     {
-        ws.createBranch("feature", null);
+        ws.createBranch("feature", this::forge);
         EditorException stale = refused("STALE", () -> ws.write(RemoteRepo.CHECK_A,
                 "x".getBytes(StandardCharsets.UTF_8), "0000000000000000000000000000000000000000"));
         assertEquals("feature", stale.details().get("branch"));
@@ -302,8 +321,8 @@ class WorkspaceTest
         remote.seed().add().addFilepattern("rules-src/checks/CDISC/link.yaml").call();
         remote.commitAndPush("main", Map.of("README.md", "# with a link\n"), "add a symlink");
 
-        try (Workspace fresh = Workspace.create(tmp.resolve("ws-fresh"), remote.url(), "main", null,
-                hooks))
+        try (Workspace fresh = Workspace.create(tmp.resolve("ws-fresh"), remote.url(), "main",
+                store, store.refreshNow(null), hooks))
         {
             Path checkedOut = fresh.directory().resolve("rules-src/checks/CDISC/link.yaml");
             assertTrue(Files.exists(checkedOut));
@@ -327,20 +346,20 @@ class WorkspaceTest
     void switchNeedsACleanTreeAndRemoteBranchesBecomeTrackingLocals()
         throws IOException, GitAPIException
     {
-        ws.createBranch("feature", null);
+        ws.createBranch("feature", this::forge);
         ws.write(RemoteRepo.CHECK_B, "Core: dirty\n".getBytes(StandardCharsets.UTF_8),
                 blob(RemoteRepo.CHECK_B));
         EditorException dirty = refused("DIRTY_TREE", () -> ws.switchBranch("main"));
         assertEquals(List.of(RemoteRepo.CHECK_B), dirty.details().get("paths"));
-        refused("DIRTY_TREE", () -> ws.createBranch("other", null));
-        refused("DIRTY_TREE", () -> ws.updateFrom("main", null));
+        refused("DIRTY_TREE", () -> ws.createBranch("other", this::forge));
+        refused("DIRTY_TREE", () -> ws.updateFrom("main", this::forge));
         assertEquals("feature", ws.currentBranch(), "still on feature");
         ws.commit("keep", "a", "a@b");
 
         remote.commitAndPush("colleague", Map.of(RemoteRepo.CHECK_F, "Core: theirs\n"),
                 "colleague's branch");
         refused("NOT_FOUND", () -> ws.switchBranch("colleague"));
-        ws.fetch(null);
+        ws.fetch(this::forge);
         ws.switchBranch("colleague");
         assertEquals("colleague", ws.currentBranch());
         assertEquals("Core: theirs\n", content(RemoteRepo.CHECK_F));
@@ -357,10 +376,10 @@ class WorkspaceTest
                 .isDefault());
         assertTrue(all.stream().filter(b -> b.name().equals("main")).findFirst().orElseThrow()
                 .current());
-        refused("BRANCH_EXISTS", () -> ws.createBranch("colleague", null));
-        refused("BAD_REQUEST", () -> ws.createBranch("bad name", null));
-        refused("BAD_REQUEST", () -> ws.createBranch("-x", null));
-        refused("BAD_REQUEST", () -> ws.createBranch("a..b", null));
+        refused("BRANCH_EXISTS", () -> ws.createBranch("colleague", this::forge));
+        refused("BAD_REQUEST", () -> ws.createBranch("bad name", this::forge));
+        refused("BAD_REQUEST", () -> ws.createBranch("-x", this::forge));
+        refused("BAD_REQUEST", () -> ws.createBranch("a..b", this::forge));
     }
 
 
@@ -368,7 +387,7 @@ class WorkspaceTest
     void remoteOnlyBranchesAreListedAsRemote() throws IOException, GitAPIException
     {
         remote.commitAndPush("theirs", Map.of("README.md", "# theirs\n"), "theirs");
-        ws.fetch(null);
+        ws.fetch(this::forge);
         BranchInfo theirs = ws.branches().stream().filter(b -> b.name().equals("theirs"))
                 .findFirst().orElseThrow();
         assertEquals(BranchInfo.Kind.REMOTE, theirs.kind());
@@ -395,7 +414,7 @@ class WorkspaceTest
         refused("NON_FAST_FORWARD", () -> ws.push(null));
         assertEquals(theirs, remote.tip("feature"), "the remote was not forced");
 
-        MergeOutcome m = ws.updateFrom("feature", null);
+        MergeOutcome m = ws.updateFrom("feature", this::forge);
         assertEquals("MERGED", m.status());
         assertEquals("origin/feature", m.ref());
         assertEquals("Core: theirs\n", content(RemoteRepo.CHECK_F));
@@ -412,25 +431,26 @@ class WorkspaceTest
     void updateFromDefaultFastForwardsAndAbortsOnConflictByResettingToThePreMergeHead()
         throws IOException, GitAPIException
     {
-        ws.createBranch("feature", null);
+        ws.createBranch("feature", this::forge);
         remote.commitAndPush("main", Map.of(RemoteRepo.CHECK_F, "Core: upstream\n"), "upstream");
-        MergeOutcome ff = ws.updateFrom("main", null);
+        MergeOutcome ff = ws.updateFrom("main", this::forge);
         assertEquals("FAST_FORWARD", ff.status());
         assertEquals("Core: upstream\n", content(RemoteRepo.CHECK_F));
-        assertEquals("ALREADY_UP_TO_DATE", ws.updateFrom("main", null).status());
+        assertEquals("ALREADY_UP_TO_DATE", ws.updateFrom("main", this::forge).status());
 
         ws.write(RemoteRepo.CHECK_A, "Core: mine\n".getBytes(StandardCharsets.UTF_8),
                 blob(RemoteRepo.CHECK_A));
         ws.commit("mine", "a", "a@b");
         ObjectId pre = ws.head();
         remote.commitAndPush("main", Map.of(RemoteRepo.CHECK_A, "Core: theirs\n"), "theirs");
-        EditorException conflict = refused("MERGE_CONFLICT", () -> ws.updateFrom("main", null));
+        EditorException conflict = refused("MERGE_CONFLICT",
+                () -> ws.updateFrom("main", this::forge));
         assertEquals(List.of(RemoteRepo.CHECK_A), conflict.details().get("paths"));
         assertEquals(pre.name(), conflict.details().get("head"));
         assertEquals(pre, ws.head(), "reset to the pre-merge HEAD");
         assertTrue(ws.status().isClean(), "no conflict markers left behind");
         assertEquals("Core: mine\n", content(RemoteRepo.CHECK_A));
-        refused("NOT_FOUND", () -> ws.updateFrom("no-such-branch", null));
+        refused("NOT_FOUND", () -> ws.updateFrom("no-such-branch", this::forge));
     }
 
     // ---- delete merged branch --------------------------------------------------------------
@@ -446,7 +466,7 @@ class WorkspaceTest
         ws.switchBranch("main");
         remote.deleteRemoteBranch("feature");
         assertTrue(ws.unpushed("feature").hasTrackingRef(), "before the prune");
-        ws.fetch(null);
+        ws.fetch(this::forge);
         UnpushedInfo u = ws.unpushed("feature");
         assertFalse(u.hasTrackingRef(), "the tracking ref was pruned");
         assertFalse(u.unpushed(), "HEAD is the last pushed SHA: not unpushed forever (M5)");
@@ -454,6 +474,154 @@ class WorkspaceTest
         assertTrue(ws.branches().stream().noneMatch(b -> b.name().equals("feature")));
         assertNull(ws.lastPushed("feature"));
         refused("NOT_FOUND", () -> ws.deleteBranch("feature"));
+    }
+
+
+    @Test
+    void aReviewedBranchTheForgeDeletedDoesNotCountAsUnpushed() throws IOException, GitAPIException
+    {
+        // RO-F19 (PLAN-bugfix-rule-editor-no-storage-for-readonly test 12, positive arm): a branch
+        // switched to for a review - never committed on, never pushed from here - whose remote
+        // counterpart the forge then deleted held only commits that WERE on the forge. It must not
+        // pin the workspace as "unpushed" for ever.
+        remote.commitAndPush("feat", Map.of(RemoteRepo.CHECK_F, "Core: feat\n"),
+                "a colleague's work");
+        ws.fetch(this::forge);
+        ws.switchBranch("feat");
+        ws.switchBranch("main");
+        remote.deleteRemoteBranch("feat");
+        ws.fetch(this::forge); // prunes origin/feat
+        assertFalse(ws.unpushed("feat").unpushed(), "every commit of feat was on the forge");
+        ws.deleteBranch("feat");
+        assertTrue(ws.branches().stream().noneMatch(b -> "feat".equals(b.name())));
+    }
+
+
+    @Test
+    void aSquashMergedBranchTheForgeDeletedDoesNotCountAsUnpushed()
+        throws IOException, GitAPIException
+    {
+        // test 12, the squash arm: the branch's own commits were never on the forge (never pushed
+        // from here, so they are not in the store either), but the forge's default branch holds
+        // their net change
+        ws.createBranch("feat2", this::forge);
+        ws.write(RemoteRepo.CHECK_A, "Core: squashed\n".getBytes(StandardCharsets.UTF_8),
+                blob(RemoteRepo.CHECK_A));
+        ObjectId own = ObjectId
+                .fromString(ws.commit("my work", "Michael", "mw@example.test").sha());
+        assertFalse(store.existing().orElseThrow().getObjectDatabase().has(own),
+                "precondition: the commit never reached the forge, so the store lacks it");
+        assertTrue(ws.unpushed("feat2").unpushed(), "before the squash-merge");
+        remote.commitAndPush("main", Map.of(RemoteRepo.CHECK_A, "Core: something else\n"),
+                "another change of the same file");
+        ws.fetch(this::forge);
+        assertTrue(ws.unpushed("feat2").unpushed(),
+                "the default branch holds OTHER content for the changed path: not merged");
+        remote.commitAndPush("main", Map.of(RemoteRepo.CHECK_A, "Core: squashed\n"),
+                "feat2 (squashed)");
+        ws.fetch(this::forge);
+        UnpushedInfo u = ws.unpushed("feat2");
+        assertFalse(u.unpushed(), "the default branch holds the branch's net change");
+        assertTrue(u.commits().isEmpty(), "nothing is reported as unpushed then");
+        ws.switchBranch("main");
+        ws.deleteBranch("feat2");
+    }
+
+
+    @Test
+    void aLocalCommitOnABranchTheForgeDeletedStaysUnpushed() throws IOException, GitAPIException
+    {
+        // test 12, negative: the user's own commit was never on the forge. The workspace's object
+        // database would answer "have it" for every local commit (it sees the store through its
+        // alternates): the question is asked of the STORE's own.
+        remote.commitAndPush("feat3", Map.of(RemoteRepo.CHECK_F, "Core: feat3\n"),
+                "a colleague's work");
+        ws.fetch(this::forge);
+        ws.switchBranch("feat3");
+        ws.write(RemoteRepo.CHECK_A, "Core: mine\n".getBytes(StandardCharsets.UTF_8),
+                blob(RemoteRepo.CHECK_A));
+        CommitInfo mine = ws.commit("my review fix", "Michael", "mw@example.test");
+        remote.deleteRemoteBranch("feat3");
+        ws.fetch(this::forge); // prunes origin/feat3
+        UnpushedInfo u = ws.unpushed("feat3");
+        assertFalse(u.hasTrackingRef(), "the tracking ref was pruned");
+        assertTrue(u.unpushed(), "the local commit was never on the forge");
+        assertEquals(List.of(mine.sha()), u.commits().stream().map(CommitInfo::sha).toList());
+        ws.switchBranch("main");
+        refused("UNPUSHED", () -> ws.deleteBranch("feat3"));
+    }
+
+
+    @Test
+    void aPushedCommitAColleagueForcePushedAwayIsUnpushedAgain() throws IOException, GitAPIException
+    {
+        // test 12, negative: tracking status keeps precedence while the tracking ref exists.
+        // P was on the forge (it is in the store, and in the push ledger), but the forge's branch
+        // no longer holds it.
+        ws.createBranch("feat4", this::forge);
+        ws.write(RemoteRepo.CHECK_A, "Core: P\n".getBytes(StandardCharsets.UTF_8),
+                blob(RemoteRepo.CHECK_A));
+        CommitInfo p = ws.commit("P", "Michael", "mw@example.test");
+        ws.push(null);
+        ws.fetch(this::forge);
+        assertFalse(ws.unpushed("feat4").unpushed(), "pushed");
+        remote.forcePush("feat4", Map.of(RemoteRepo.CHECK_B, "Core: Q\n"), "Q replaces P");
+        ws.fetch(this::forge);
+        assertTrue(store.existing().orElseThrow().getObjectDatabase()
+                .has(ObjectId.fromString(p.sha())), "precondition: P is in the store");
+        assertEquals(p.sha(), ws.lastPushed("feat4"), "precondition: and in the push ledger");
+        UnpushedInfo u = ws.unpushed("feat4");
+        assertTrue(u.hasTrackingRef());
+        assertTrue(u.unpushed(), "the forge's branch no longer holds P");
+        assertEquals(1, u.aheadCount());
+    }
+
+
+    @Test
+    void aWorkspaceBorrowsItsHistoryFromTheStore() throws IOException
+    {
+        // 3.4: relative alternates, no object copied, and no collection of its own (a collection
+        // would copy the borrowed history in)
+        Path objects = ws.directory().resolve(".git/objects");
+        assertEquals("../../../" + SharedStore.DIR + "/objects\n",
+                Files.readString(objects.resolve("info/alternates")));
+        ObjectId tip = remote.tip("main");
+        try (Git own = Git.open(ws.directory().toFile()))
+        {
+            assertTrue(own.getRepository().getObjectDatabase().has(tip),
+                    "the tip is readable through the alternates");
+            StoredConfig c = own.getRepository().getConfig();
+            assertEquals(0, c.getInt("gc", "auto", -1));
+            assertEquals(0, c.getInt("gc", "autopacklimit", -1));
+        }
+        assertFalse(Files.exists(
+                objects.resolve(tip.name().substring(0, 2)).resolve(tip.name().substring(2))),
+                "no loose copy of the tip");
+        try (DirectoryStream<Path> packs = Files.newDirectoryStream(objects.resolve("pack")))
+        {
+            assertFalse(packs.iterator().hasNext(), "and no pack: nothing was fetched into it");
+        }
+    }
+
+
+    @Test
+    void aWorkspaceFromBeforeTheStoreGetsTheAlternatesWhenOpened()
+        throws IOException, GitAPIException
+    {
+        // a legacy workspace is a full clone of its own; opened now, it sees what the store fetches
+        Path legacy = legacyClone();
+        Path alternates = legacy.resolve(".git/objects/info/alternates");
+        assertFalse(Files.exists(alternates), "precondition: a clone of its own");
+        RevCommit later = remote.commitAndPush("later", Map.of(RemoteRepo.CHECK_F, "Core: l\n"),
+                "arrives after the clone");
+        try (Workspace opened = Workspace.open(legacy, store, hooks))
+        {
+            assertEquals("../../../" + SharedStore.DIR + "/objects\n",
+                    Files.readString(alternates));
+            opened.fetch(this::forge);
+            opened.switchBranch("later");
+            assertEquals(later.getId(), opened.head(), "read through the alternates");
+        }
     }
 
 
@@ -556,7 +724,7 @@ class WorkspaceTest
     @Test
     void discardRefusesAConfirmedSetThatIsNotTheCurrentOneAndChangesNothing() throws IOException
     {
-        ws.createBranch("feature", null);
+        ws.createBranch("feature", this::forge);
         ws.write(RemoteRepo.CHECK_B, "Core: dirty\n".getBytes(StandardCharsets.UTF_8),
                 blob(RemoteRepo.CHECK_B));
         for (List<String> wrong : List.of(List.<String> of(),
@@ -582,7 +750,7 @@ class WorkspaceTest
     @Test
     void discardRefusesAPlantedSymlinkBeforeChangingAnything() throws IOException
     {
-        ws.createBranch("feature", null);
+        ws.createBranch("feature", this::forge);
         ws.write(RemoteRepo.CHECK_B, "Core: dirty\n".getBytes(StandardCharsets.UTF_8),
                 blob(RemoteRepo.CHECK_B));
         Path outsideDir = Files.createDirectories(tmp.resolve("outside"));
@@ -626,8 +794,8 @@ class WorkspaceTest
         {
             refused("BAD_REQUEST", () -> ws.switchBranch(bad));
             refused("BAD_REQUEST", () -> ws.deleteBranch(bad));
-            refused("BAD_REQUEST", () -> ws.updateFrom(bad, null));
-            refused("BAD_REQUEST", () -> ws.createBranch(bad, null));
+            refused("BAD_REQUEST", () -> ws.updateFrom(bad, this::forge));
+            refused("BAD_REQUEST", () -> ws.createBranch(bad, this::forge));
         }
         assertEquals("feature/x-1", Workspace.requireBranchName("feature/x-1"));
     }
@@ -640,7 +808,7 @@ class WorkspaceTest
         assertTrue(ws.isDefaultBranch("MAIN"));
         assertTrue(ws.isDefaultBranch("Main"));
         assertFalse(ws.isDefaultBranch("mainline"));
-        refused("DEFAULT_BRANCH", () -> ws.createBranch("MAIN", null));
+        refused("DEFAULT_BRANCH", () -> ws.createBranch("MAIN", this::forge));
     }
 
     /** A server that accepts connections and never answers; closing it closes them all. */
@@ -705,16 +873,26 @@ class WorkspaceTest
     @Test
     void aRemoteThatNeverAnswersTimesOut() throws IOException
     {
-        // security review L11: no transport timeout parked the request (and the lock) for ever
+        // security review L11: no transport timeout parked the request (and the lock) for ever.
+        // A workspace's one transport of its own is the push (it fetches through the store).
         try (BlackHole blackHole = new BlackHole())
         {
             String url = "http://127.0.0.1:" + blackHole.port() + "/acme/rules.git";
-            long t0 = System.nanoTime();
-            assertThrows(IOException.class, () -> org.junit.jupiter.api.Assertions
-                    .assertTimeoutPreemptively(java.time.Duration.ofSeconds(90), () -> Workspace
-                            .create(tmp.resolve("ws-black-hole"), url, "main", null, hooks, 2)));
-            long seconds = (System.nanoTime() - t0) / 1_000_000_000L;
-            assertTrue(seconds < 60, "the 2 s transport timeout ended it: " + seconds + " s");
+            try (Workspace slow = Workspace.create(tmp.resolve("ws-black-hole"), url, "main",
+                    "main", store, store.refreshNow(null), hooks, 2))
+            {
+                slow.createBranch("feature", this::forge);
+                slow.write(RemoteRepo.CHECK_A, "edited\n".getBytes(StandardCharsets.UTF_8),
+                        Workspace.blobId(slow.read(RemoteRepo.CHECK_A).orElseThrow()));
+                slow.commit("edit A", "Michael", "mw@example.test");
+                long t0 = System.nanoTime();
+                EditorException e = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+                        Duration.ofSeconds(90),
+                        () -> refused("FORGE_UNAVAILABLE", () -> slow.push(null)));
+                long seconds = (System.nanoTime() - t0) / 1_000_000_000L;
+                assertTrue(seconds < 60, "the 2 s transport timeout ended it: " + seconds + " s");
+                assertTrue(e.getMessage().startsWith("git push failed: "), e.getMessage());
+            }
         }
     }
 
@@ -767,22 +945,49 @@ class WorkspaceTest
 
 
     @Test
-    void closingTheWorkspaceReleasesItsFiles() throws IOException
+    void closingTheWorkspaceReleasesItsFiles() throws IOException, GitAPIException
     {
-        String prefix = prefixOf(ws.directory());
-        assertTrue(openFilesUnder(prefix) > 0, "precondition: the clone keeps its pack open");
-        ws.close();
+        // a workspace on the store holds no pack of its own; one from before the store does
+        Path legacy = legacyClone();
+        String prefix = prefixOf(legacy);
+        try (Workspace opened = Workspace.open(legacy, store, hooks))
+        {
+            assertTrue(opened.headSnapshot().read(RemoteRepo.CHECK_A).isPresent());
+            assertTrue(openFilesUnder(prefix) > 0, "precondition: the clone keeps its pack open");
+        }
         assertEquals(0, openFilesUnder(prefix));
     }
 
 
+    private Path legacyClone() throws IOException, GitAPIException
+    {
+        return legacyClone(remote, tmp.resolve("legacy"));
+    }
+
+
+    /**
+     * A workspace from before the shared store, at {@code aDir}: a full clone of its own with a
+     * pack of its own, no alternates.
+     */
+    static Path legacyClone(RemoteRepo aRemote, Path aDir) throws IOException, GitAPIException
+    {
+        try (Git g = Git.cloneRepository().setURI(aRemote.url()).setDirectory(aDir.toFile()).call())
+        {
+            StoredConfig c = g.getRepository().getConfig();
+            c.setString(Workspace.EDITOR_SECTION, null, Workspace.DEFAULT_BRANCH_KEY, "main");
+            c.save();
+        }
+        return aDir;
+    }
+
+
     @Test
-    void aCloneThatFailsAfterItsFetchReleasesItsFiles() throws IOException
+    void aWorkspaceOnABranchTheStoreLacksIsRefusedBeforeAnythingIsWritten()
     {
         Path dir = tmp.resolve("ws-no-branch");
-        assertThrows(IOException.class,
-                () -> Workspace.create(dir, remote.url(), "nope", null, hooks));
-        assertEquals(0, openFilesUnder(prefixOf(dir)));
+        assertThrows(IOException.class, () -> Workspace.create(dir, remote.url(), "nope", store,
+                store.refreshNow(null), hooks));
+        assertFalse(Files.exists(dir), "refused before anything was written");
     }
 
 
@@ -796,18 +1001,21 @@ class WorkspaceTest
         openFilesUnder(prefixOf(tmp)); // skips here, not inside the clone, where there is no /proc
         Path dir = tmp.resolve("ws-branch-create-fails");
         AtomicLong openAtFailure = new AtomicLong(-1);
-        IOException e = assertThrows(IOException.class, () -> Workspace.create(dir, remote.url(),
-                RemoteRepo.DEFAULT_BRANCH, null, hooks, Workspace.DEFAULT_GIT_TIMEOUT_SECONDS, op ->
-                {
-                    if (Workspace.OP_BRANCH_CREATE.equals(op))
-                    {
-                        openAtFailure.set(openFilesQuietly(dir));
-                        throw new WrongRepositoryStateException("planted: no branch");
-                    }
-                }));
-        assertEquals("cloning " + remote.url() + " failed: planted: no branch", e.getMessage());
-        assertTrue(openAtFailure.get() > 0,
-                "precondition: the fetched pack is open at the failure");
+        IOException e = assertThrows(IOException.class,
+                () -> Workspace.create(dir, remote.url(), RemoteRepo.DEFAULT_BRANCH,
+                        RemoteRepo.DEFAULT_BRANCH, store, store.refreshNow(null), hooks,
+                        Workspace.DEFAULT_GIT_TIMEOUT_SECONDS, op ->
+                        {
+                            if (Workspace.OP_BRANCH_CREATE.equals(op))
+                            {
+                                openAtFailure.set(openFilesQuietly(dir));
+                                throw new WrongRepositoryStateException("planted: no branch");
+                            }
+                        }));
+        assertEquals("building the workspace failed: planted: no branch", e.getMessage());
+        assertEquals(0, openAtFailure.get(),
+                "a workspace on the shared store holds no file of its own open: its history is "
+                        + "the store's, read through the alternates");
         assertEquals(0, openFilesUnder(prefixOf(dir)), "the repository is closed");
     }
 
@@ -820,8 +1028,9 @@ class WorkspaceTest
     void aMergeThatFailsResetsToThePreMergeHead() throws IOException, GitAPIException
     {
         Path dir = tmp.resolve("ws-merge-fails");
-        try (Workspace hooked = Workspace.create(dir, remote.url(), RemoteRepo.DEFAULT_BRANCH, null,
-                hooks, Workspace.DEFAULT_GIT_TIMEOUT_SECONDS, op ->
+        try (Workspace hooked = Workspace.create(dir, remote.url(), RemoteRepo.DEFAULT_BRANCH,
+                RemoteRepo.DEFAULT_BRANCH, store, store.refreshNow(null), hooks,
+                Workspace.DEFAULT_GIT_TIMEOUT_SECONDS, op ->
                 {
                     if (Workspace.OP_MERGE.equals(op))
                     {
@@ -831,13 +1040,13 @@ class WorkspaceTest
                     }
                 }))
         {
-            hooked.createBranch("feature", null);
+            hooked.createBranch("feature", this::forge);
             String before = new String(hooked.read(RemoteRepo.CHECK_A).orElseThrow(),
                     StandardCharsets.UTF_8);
             ObjectId pre = hooked.head();
             remote.commitAndPush("main", Map.of(RemoteRepo.CHECK_F, "Core: upstream\n"),
                     "upstream");
-            EditorException e = refused("GIT_FAILED", () -> hooked.updateFrom("main", null));
+            EditorException e = refused("GIT_FAILED", () -> hooked.updateFrom("main", this::forge));
             assertEquals("merging origin/main failed: planted: merge failed", e.getMessage());
             assertEquals(pre, hooked.head(), "reset to the pre-merge HEAD");
             assertEquals(before, new String(hooked.read(RemoteRepo.CHECK_A).orElseThrow(),
@@ -879,10 +1088,9 @@ class WorkspaceTest
         // .git is a plain file: the init itself fails, before there is anything to close
         Path dir = Files.createDirectories(tmp.resolve("ws-blocked"));
         Files.writeString(dir.resolve(".git"), "not a repository\n");
-        IOException e = assertThrows(IOException.class,
-                () -> Workspace.create(dir, remote.url(), "main", null, hooks));
-        assertTrue(e.getMessage().startsWith("cloning " + remote.url() + " failed"),
-                e.getMessage());
+        IOException e = assertThrows(IOException.class, () -> Workspace.create(dir, remote.url(),
+                "main", store, store.refreshNow(null), hooks));
+        assertTrue(e.getMessage().startsWith("building the workspace failed"), e.getMessage());
     }
 
 
@@ -919,7 +1127,7 @@ class WorkspaceTest
     @Test
     void aDeletedFileIsCommittedAsADeletion() throws IOException
     {
-        ws.createBranch("feature", null);
+        ws.createBranch("feature", this::forge);
         Files.delete(ws.directory().resolve(RemoteRepo.CHECK_A));
         ws.commit("drop A", "Michael", "mw@example.test");
         assertTrue(ws.status().isClean(), ws.status().toString());
@@ -937,15 +1145,18 @@ class WorkspaceTest
         {
             port = closed.getLocalPort();
         }
-        try (Git git = Git.open(ws.directory().toFile()))
+        onFeatureWithOneCommit();
+        ws.close();
+        try (Git git = Git.open(tmp.resolve("ws").toFile()))
         {
             StoredConfig c = git.getRepository().getConfig();
             c.setString("remote", Workspace.ORIGIN, "url",
                     "http://127.0.0.1:" + port + "/acme/rules.git");
             c.save();
         }
-        EditorException e = refused("FORGE_UNAVAILABLE", () -> ws.fetch(null));
+        ws = Workspace.open(tmp.resolve("ws"), store, hooks);
+        EditorException e = refused("FORGE_UNAVAILABLE", () -> ws.push(null));
         assertInstanceOf(org.eclipse.jgit.api.errors.TransportException.class, e.getCause());
-        assertTrue(e.getMessage().startsWith("git fetch failed: "), e.getMessage());
+        assertTrue(e.getMessage().startsWith("git push failed: "), e.getMessage());
     }
 }

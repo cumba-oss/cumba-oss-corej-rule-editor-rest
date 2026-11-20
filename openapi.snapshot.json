@@ -115,6 +115,7 @@
             "type" : "array"
           },
           "current" : {
+            "description" : "the branch, or the tag, the session looks at",
             "type" : "string"
           },
           "defaultBranch" : {
@@ -122,6 +123,13 @@
           },
           "head" : {
             "type" : "string"
+          },
+          "tags" : {
+            "description" : "the repository's tags, each at the commit it peels to",
+            "items" : {
+              "$ref" : "#/components/schemas/TagInfo"
+            },
+            "type" : "array"
           }
         },
         "type" : "object"
@@ -1409,6 +1417,10 @@
           },
           "version" : {
             "type" : "string"
+          },
+          "workspaceRetention" : {
+            "$ref" : "#/components/schemas/WorkspaceRetentionInfo",
+            "description" : "how long an unused author workspace is kept, as configured on this server"
           }
         },
         "type" : "object"
@@ -1435,6 +1447,10 @@
           },
           "name" : {
             "type" : "string"
+          },
+          "notice" : {
+            "$ref" : "#/components/schemas/WorkspaceNotice",
+            "description" : "set while the server removed this user's workspace and the user has neither dismissed the notice nor written again"
           }
         },
         "type" : "object"
@@ -1468,6 +1484,7 @@
       "Status" : {
         "properties" : {
           "branch" : {
+            "description" : "the branch, or the tag, the session looks at",
             "type" : "string"
           },
           "defaultBranch" : {
@@ -1486,6 +1503,11 @@
           "readOnly" : {
             "type" : "boolean"
           },
+          "refKind" : {
+            "description" : "whether 'branch' names a branch or a tag; a tag is reviewable, never writable (409 TAG_VIEW)",
+            "enum" : [ "BRANCH", "TAG" ],
+            "type" : "string"
+          },
           "uncommitted" : {
             "description" : "saved, uncommitted changes under the editable trees",
             "items" : {
@@ -1495,6 +1517,10 @@
           },
           "unpushed" : {
             "$ref" : "#/components/schemas/UnpushedInfo"
+          },
+          "workspace" : {
+            "description" : "the answer comes from the session's own workspace; false: the session reads the shared store (every read-only session, a tag in view, an editor before the first write, which makes the workspace)",
+            "type" : "boolean"
           }
         },
         "type" : "object"
@@ -1523,6 +1549,25 @@
         "properties" : {
           "branch" : {
             "type" : "string"
+          },
+          "head" : {
+            "type" : "string"
+          },
+          "kind" : {
+            "description" : "BRANCH (the default when absent) or TAG",
+            "enum" : [ "BRANCH", "TAG" ],
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TagInfo" : {
+        "properties" : {
+          "current" : {
+            "type" : "boolean"
           },
           "head" : {
             "type" : "string"
@@ -1648,6 +1693,52 @@
         },
         "type" : "object"
       },
+      "WorkspaceNotice" : {
+        "properties" : {
+          "at" : {
+            "description" : "when it was removed, ISO-8601",
+            "type" : "string"
+          },
+          "branch" : {
+            "description" : "the branch the workspace was on; the session continues there",
+            "type" : "string"
+          },
+          "head" : {
+            "description" : "its commit then",
+            "type" : "string"
+          },
+          "lostBranches" : {
+            "description" : "branches whose commits were never on the forge and are lost",
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "lostUncommitted" : {
+            "description" : "uncommitted files that are lost",
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "reason" : {
+            "description" : "why, in words for the user",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "WorkspaceRetentionInfo" : {
+        "properties" : {
+          "clean" : {
+            "description" : "a workspace with nothing uncommitted and nothing unpushed is deleted after this long without use; empty: never",
+            "type" : "string"
+          },
+          "withWork" : {
+            "description" : "a workspace with unsaved (uncommitted or unpushed) work is deleted after this long without use, and that work is lost; empty: never",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "WriteFile" : {
         "properties" : {
           "blob" : {
@@ -1752,7 +1843,7 @@
             "description" : "OK"
           }
         },
-        "summary" : "Local and remote branches; fetch=true refreshes (and prunes) from the remote first",
+        "summary" : "Branches and tags; fetch=true refreshes (and prunes) from the remote first",
         "tags" : [ "repository" ]
       },
       "post" : {
@@ -1837,7 +1928,7 @@
             "description" : "OK"
           }
         },
-        "summary" : "Check out a local or remote branch (clean tree required)",
+        "summary" : "Switch to a branch, or to a tag for review (kind: TAG); a read-only session's view moves, nothing on disk",
         "tags" : [ "repository" ]
       }
     },
@@ -2529,6 +2620,18 @@
           }
         },
         "summary" : "Drop the session and its token",
+        "tags" : [ "session" ]
+      }
+    },
+    "/api/session/notice/dismiss" : {
+      "post" : {
+        "operationId" : "dismissNotice",
+        "responses" : {
+          "204" : {
+            "description" : "No Content"
+          }
+        },
+        "summary" : "Dismiss the notice of a workspace the server removed",
         "tags" : [ "session" ]
       }
     },

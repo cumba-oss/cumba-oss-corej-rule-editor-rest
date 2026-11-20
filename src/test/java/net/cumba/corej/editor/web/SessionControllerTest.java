@@ -6,9 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.InstantSource;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.error.EditorException;
-import net.cumba.corej.editor.git.WorkspaceService;
+import net.cumba.corej.editor.git.EvictionTombstones;
+import net.cumba.corej.editor.git.SharedStore;
+import net.cumba.corej.editor.session.ActiveSessions;
 import net.cumba.corej.editor.session.LoginService;
 import net.cumba.corej.editor.testing.FakeForge;
 import org.junit.jupiter.api.Test;
@@ -33,22 +36,16 @@ class SessionControllerTest
         EditorProperties props = new EditorProperties();
         props.getRepository().setUrl("https://forge.example.test/acme/rules.git");
         props.setWorkspaceRoot(tmp.resolve("workspaces").toString());
-        WorkspaceService workspaces = new WorkspaceService(props);
-        try
-        {
-            LoginService logins = new LoginService(new FakeForge(), props, workspaces,
-                    new HttpSessionSecurityContextRepository(),
-                    new HttpSessionCsrfTokenRepository(), Duration.ofHours(8));
-            SessionController controller = new SessionController(logins, props,
-                    new ClientAddress(props));
-            MockHttpServletRequest noToken = new MockHttpServletRequest("GET", "/api/session/csrf");
-            EditorException e = assertThrows(EditorException.class, () -> controller.csrf(noToken));
-            assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, e.status());
-            assertEquals("CSRF_INACTIVE", e.code());
-        }
-        finally
-        {
-            workspaces.closeAll();
-        }
+        EvictionTombstones tombstones = new EvictionTombstones(props);
+        LoginService logins = new LoginService(new FakeForge(), props, new SharedStore(props),
+                new ActiveSessions(), tombstones, InstantSource.system(),
+                new HttpSessionSecurityContextRepository(), new HttpSessionCsrfTokenRepository(),
+                Duration.ofHours(8));
+        SessionController controller = new SessionController(logins, tombstones, props,
+                new ClientAddress(props));
+        MockHttpServletRequest noToken = new MockHttpServletRequest("GET", "/api/session/csrf");
+        EditorException e = assertThrows(EditorException.class, () -> controller.csrf(noToken));
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, e.status());
+        assertEquals("CSRF_INACTIVE", e.code());
     }
 }

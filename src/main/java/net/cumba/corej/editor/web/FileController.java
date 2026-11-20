@@ -118,9 +118,8 @@ public class FileController
             throw Errors.badRequest("path and content are required");
         }
         String path = PathPolicy.check(aBody.path());
-        return access.workspace(aUser, aRequest, (ws, c) ->
+        return access.change(aUser, aRequest, aBody.branch(), aBody.head(), (ws, c) ->
         {
-            ws.requireExpected(aBody.branch(), aBody.head());
             String blob = ws.write(path, aBody.content().getBytes(StandardCharsets.UTF_8),
                     aBody.blob());
             return new Dtos.Written(path, blob, ws.currentBranch(), ws.head().name());

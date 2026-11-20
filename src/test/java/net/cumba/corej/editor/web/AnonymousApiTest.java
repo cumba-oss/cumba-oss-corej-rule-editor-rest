@@ -114,6 +114,13 @@ class AnonymousApiTest
                 post("/api/cdt/parse").header(ApiTestSupport.CSRF_HEADER, csrf()).session(session)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\": [["))
                 .andExpect(status().isUnauthorized());
+        // ... while a signed-in user keeps reading: the shared store serves them on the probe of
+        // their own token, whatever the anonymous mode does (test 9, the anonymous arm)
+        MockHttpSession reader = ApiTestSupport.login(mvc, "rv", FakeForge.READ_TOKEN);
+        mvc.perform(get("/api/explorer").session(reader)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.anonymous").value(false))
+                .andExpect(jsonPath("$.families[0].rules[0].id").value(RemoteRepo.RULE_A));
+        mvc.perform(get("/api/explorer")).andExpect(status().isUnauthorized());
     }
 
 

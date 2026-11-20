@@ -2,12 +2,14 @@ package net.cumba.corej.editor.web;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.time.Duration;
 import java.util.Locale;
 import net.cumba.corej.editor.config.BuildInfo;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.config.RepositoryCoordinates;
 import net.cumba.corej.editor.engine.EngineStore;
 import net.cumba.corej.editor.git.AnonymousClone;
+import net.cumba.corej.editor.git.WorkspaceRetention;
 import net.cumba.corej.editor.run.RunService;
 import net.cumba.corej.editor.web.dto.Dtos;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -40,9 +42,11 @@ public class InfoController
 
     private final int maxBufferBytes;
 
+    private final Dtos.WorkspaceRetentionInfo workspaceRetention;
+
     /**
-     * Creates the controller; the repository, forge type, run timeout and buffer limit are read
-     * from the settings once.
+     * Creates the controller; the repository, forge type, run timeout, buffer limit and the two
+     * workspace retentions are read from the settings once.
      *
      * @throws IllegalArgumentException
      *             when the configured repository URL is refused
@@ -57,6 +61,15 @@ public class InfoController
         runs = aRuns;
         runTimeoutSeconds = aProperties.getRun().getTimeout().toSeconds();
         maxBufferBytes = aProperties.getLimits().getMaxBufferBytes();
+        workspaceRetention = new Dtos.WorkspaceRetentionInfo(
+                words(aProperties.getWorkspace().getRetentionClean()),
+                words(aProperties.getWorkspace().getRetentionWithWork()));
+    }
+
+
+    private static String words(Duration aRetention)
+    {
+        return aRetention.isZero() ? "" : WorkspaceRetention.words(aRetention);
     }
 
 
@@ -80,6 +93,7 @@ public class InfoController
                 new Dtos.EngineInfo(runs.engineVersionOrNull(), EngineStore.languageLevel(),
                         st.available(), st.formatVersion(), st.reason(), runTimeoutSeconds,
                         maxBufferBytes, st.seeding(), st.seedStatus(), st.codetables(),
-                        st.codetableEditions()));
+                        st.codetableEditions()),
+                workspaceRetention);
     }
 }

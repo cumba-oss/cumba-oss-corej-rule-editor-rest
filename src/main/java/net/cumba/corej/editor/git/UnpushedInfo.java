@@ -23,6 +23,9 @@ public record UnpushedInfo(boolean unpushed, boolean hasTrackingRef, int aheadCo
         int behindCount, List<CommitInfo> commits)
 {
 
+    /** The push status of a view of the shared store: it IS the remote's, nothing is ahead. */
+    public static final UnpushedInfo NONE = new UnpushedInfo(false, true, 0, 0, List.of());
+
     public UnpushedInfo
     {
         commits = List.copyOf(commits);

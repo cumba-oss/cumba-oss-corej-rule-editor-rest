@@ -3,6 +3,7 @@ package net.cumba.corej.editor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -55,10 +56,25 @@ class RuleEditorApplicationTest
     {
         assertEquals(EditorProperties.ForgeType.GITEA, properties.getForge().getType());
         assertEquals("https://forge.example.org/api/v1", properties.getForge().getApiUrl());
-        assertEquals(90, properties.getWorkspace().getRetentionDays());
+        // the workspace cap and the two retentions as the owner ruled them (RO-Q3, RO-Q4)
+        assertEquals(50, properties.getWorkspace().getMaxCount());
+        assertEquals(0L, properties.getWorkspace().getMaxBytes());
+        assertEquals(Duration.ofHours(1), properties.getWorkspace().getEvictIdle());
+        assertEquals(Duration.ofDays(1), properties.getWorkspace().getRetentionClean());
+        assertEquals(Duration.ofDays(7), properties.getWorkspace().getRetentionWithWork());
+        assertNull(properties.getWorkspace().getRetentionDays(),
+                "the deprecated alias is unset in the shipped configuration");
         assertEquals(Duration.ofHours(6), properties.getWorkspace().getRetentionInterval());
         assertFalse(properties.getAnonymous().isEnabled());
-        assertEquals(Duration.ofMinutes(10), properties.getAnonymous().getRefreshInterval());
+        assertNull(properties.getAnonymous().getRefreshInterval(),
+                "the deprecated alias is unset in the shipped configuration");
+        // editor.shared-store.*: the shipped defaults, the refresh interval through its alias
+        assertEquals(Duration.ofMinutes(10), properties.getSharedStore().getRefreshInterval());
+        // (max-age and min-fetch-interval are zero in every test context: config/application.yaml)
+        assertEquals(Duration.ofMinutes(5), properties.getSharedStore().getReprobeInterval());
+        assertEquals(Duration.ofMinutes(30), properties.getSharedStore().getProbeGrace());
+        assertEquals(Duration.ofHours(2), properties.getSharedStore().getSourceIdle());
+        assertEquals(200, properties.getSharedStore().getWarnPacks());
         assertTrue(properties.getRepository().configuredDefaultBranch().isEmpty(),
                 "a blank default-branch means: the forge decides");
         assertEquals("acme", properties.coordinates().owner());

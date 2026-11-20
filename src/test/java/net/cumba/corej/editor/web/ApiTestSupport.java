@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.cumba.corej.editor.forge.ForgeUser;
+import net.cumba.corej.editor.forge.RepositoryAccess;
 import net.cumba.corej.editor.testing.FakeForge;
 import net.cumba.corej.editor.testing.RemoteRepo;
 import net.cumba.corej.editor.testing.TestDirs;
@@ -91,6 +93,35 @@ final class ApiTestSupport
             }
         }
         return remote;
+    }
+
+    /** A forge account a test made for itself, so no other test's switches reach it. */
+    record Account(String login, String token, long id)
+    {
+    }
+
+    private static final AtomicInteger ACCOUNTS = new AtomicInteger(7000);
+
+    /**
+     * A new user on {@code aForge} with a token of their own: allowed to push or read-only, on a
+     * repository the forge reports as private or public.
+     */
+    static Account account(FakeForge aForge, boolean aWrite, boolean aPrivateRepository)
+    {
+        int id = ACCOUNTS.incrementAndGet();
+        String login = (aWrite ? "editor" : "reader") + id;
+        String token = login + "-token";
+        aForge.grant(token, new FakeForge.Grant(
+                new ForgeUser(id, login, login, login + "@example.test"),
+                new RepositoryAccess(true, aWrite, RemoteRepo.DEFAULT_BRANCH, aPrivateRepository),
+                aWrite));
+        return new Account(login, token, id);
+    }
+
+
+    static MockHttpSession login(MockMvc aMvc, Account aAccount) throws Exception
+    {
+        return login(aMvc, aAccount.login(), aAccount.token());
     }
 
 

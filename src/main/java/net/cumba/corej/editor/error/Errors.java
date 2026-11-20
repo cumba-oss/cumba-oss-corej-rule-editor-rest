@@ -189,6 +189,76 @@ public final class Errors
     }
 
 
+    /**
+     * 409 — a write while the session looks at a tag (PLAN-bugfix-rule-editor-no-storage-for-
+     * readonly 3.4): a tag is reviewable like a branch and never writable.
+     */
+    public static EditorException tagView(String aTag)
+    {
+        return new EditorException(HttpStatus.CONFLICT, "TAG_VIEW",
+                "Tags are read-only. Create a branch to change this content.", Map.of("tag", aTag));
+    }
+
+
+    /**
+     * 503 — a fetch into the shared store did not end within
+     * {@code editor.limits.workspace-lock-wait}: the request waited for it instead of fetching a
+     * second time, and gave up. The same code as a busy workspace, since the remedy is the same.
+     */
+    public static EditorException storeBusy()
+    {
+        return new EditorException(HttpStatus.SERVICE_UNAVAILABLE, "WORKSPACE_BUSY",
+                "the repository is being fetched from the forge for another request — try again "
+                        + "shortly");
+    }
+
+
+    /**
+     * 503 — a workspace is being opened, published, removed or — another author's — created for
+     * longer than {@code editor.limits.workspace-lock-wait}.
+     */
+    public static EditorException workspaceBusy(String aMessage)
+    {
+        return new EditorException(HttpStatus.SERVICE_UNAVAILABLE, "WORKSPACE_BUSY", aMessage);
+    }
+
+
+    /**
+     * 503 — the cap on author workspaces is reached and none can be evicted
+     * (PLAN-bugfix-rule-editor-no-storage-for-readonly 3.4, RO-Q3): refused before anything was
+     * written, so the edits stay in the browser tab.
+     *
+     * @param aMaxCount
+     *            {@code editor.workspace.max-count}; 0 when only the byte budget is set
+     * @param aMaxBytes
+     *            {@code editor.workspace.max-bytes}; 0 when off
+     */
+    public static EditorException workspaceCapacity(int aMaxCount, long aMaxBytes)
+    {
+        String most = aMaxCount > 0 ? "the most author workspaces it allows (" + aMaxCount + ")"
+                : "as many bytes of author workspaces as it allows (" + aMaxBytes + ")";
+        return new EditorException(HttpStatus.SERVICE_UNAVAILABLE, "WORKSPACE_CAPACITY",
+                "The server holds " + most + ", and every one holds unsaved or unpushed work or "
+                        + "is in use. Your edits are kept in this tab; try again later or ask the "
+                        + "administrator.",
+                Map.of("maxCount", aMaxCount, "maxBytes", aMaxBytes));
+    }
+
+
+    /**
+     * 409 — the server removed this user's workspace, and the write is stamped for another branch
+     * than the one it was on: refused instead of silently landing elsewhere. The details carry the
+     * branch to continue on.
+     */
+    public static EditorException workspaceEvicted(String aBranch)
+    {
+        return new EditorException(HttpStatus.CONFLICT, "WORKSPACE_EVICTED",
+                "Your workspace was removed by the server. Reload to continue on '" + aBranch
+                        + "'; your open tabs are kept.",
+                Map.of("branch", aBranch));
+    }
+
+
     /** 500 — a git operation failed for a reason that is not one of the contract's states. */
     public static EditorException git(String aMessage, Throwable aCause)
     {

@@ -84,4 +84,16 @@
         <Bug pattern="RV_RETURN_VALUE_IGNORED_NO_SIDE_EFFECT" />
     </Match>
 
+    <Match>
+        <!-- J2EE_STORE_OF_NON_SERIALIZABLE_OBJECT_INTO_SESSION: the presence marker that counts a
+             user's live sessions is told when it is unbound (HttpSessionBindingListener) and
+             changes a count held by the ActiveSessions bean. It is deliberately NOT Serializable,
+             like the token and the view beside it: sessions are never persisted or replicated
+             (server.servlet.session.persistent=false, §5.1.4), and a marker restored from a
+             serialised session would count a session of another process's life. -->
+        <Class name="net.cumba.corej.editor.session.ActiveSessions" />
+        <Method name="opened" />
+        <Bug pattern="J2EE_STORE_OF_NON_SERIALIZABLE_OBJECT_INTO_SESSION" />
+    </Match>
+
 </FindBugsFilter>

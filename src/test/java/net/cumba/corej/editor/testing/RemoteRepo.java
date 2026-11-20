@@ -211,6 +211,7 @@ public final class RemoteRepo implements AutoCloseable
         try (Git b = Git.init().setBare(true).setInitialBranch(DEFAULT_BRANCH)
                 .setDirectory(bare.toFile()).call())
         {
+            noAutoGc(b.getRepository().getConfig());
             b.getRepository().getConfig().save();
         }
         Path seed = aDir.resolve("seed");
@@ -222,10 +223,27 @@ public final class RemoteRepo implements AutoCloseable
         c.setString("remote", "origin", "fetch", "+refs/heads/*:refs/remotes/origin/*");
         c.setString("user", null, "name", "Seed Colleague");
         c.setString("user", null, "email", "seed@example.test");
+        noAutoGc(c);
         c.save();
         RemoteRepo r = new RemoteRepo(bare, seed, seedGit);
         r.commitAndPush(DEFAULT_BRANCH, INITIAL_FILES, "initial corpus");
         return r;
+    }
+
+
+    /**
+     * The fixture's own repositories never collect garbage. JGit keeps every pushed pack, and a
+     * push that makes the 51st starts an automatic collection of the RECEIVING repository in a
+     * background thread ({@code receive.autogc}, {@code gc.autoDetach}): in a test that pushes that
+     * often it was still writing when JUnit deleted the temp directory (measured: "Failed to close
+     * extension context" in two runs of three).
+     */
+    private static void noAutoGc(StoredConfig aConfig)
+    {
+        aConfig.setInt("gc", null, "auto", 0);
+        aConfig.setInt("gc", null, "autopacklimit", 0);
+        aConfig.setBoolean("gc", null, "autoDetach", false);
+        aConfig.setBoolean("receive", null, "autogc", false);
     }
 
 
@@ -316,6 +334,88 @@ public final class RemoteRepo implements AutoCloseable
                         + (u == null ? "no result" : u.getStatus() + " " + u.getMessage()));
             }
         }
+        return commit;
+    }
+
+
+    /**
+     * As a colleague: tags the tip of {@code aBranch} on the remote — annotated (a tag object of
+     * its own) or lightweight — and pushes the tag. Returns the tagged commit.
+     */
+    public ObjectId tagAndPush(String aTag, String aBranch, boolean aAnnotated)
+        throws IOException, GitAPIException
+    {
+        seedGit.fetch().setRemote("origin").setRemoveDeletedRefs(true).call();
+        ObjectId commit = seedGit.getRepository()
+                .resolve(Constants.R_REMOTES + "origin/" + aBranch);
+        if (commit == null)
+        {
+            throw new IOException("no branch " + aBranch + " on the remote");
+        }
+        try (org.eclipse.jgit.revwalk.RevWalk walk = new org.eclipse.jgit.revwalk.RevWalk(
+                seedGit.getRepository()))
+        {
+            var tag = seedGit.tag().setName(aTag).setObjectId(walk.parseCommit(commit))
+                    .setAnnotated(aAnnotated);
+            if (aAnnotated)
+            {
+                tag.setMessage("tag " + aTag).setTagger(new org.eclipse.jgit.lib.PersonIdent(
+                        "Seed Colleague", "seed@example.test"));
+            }
+            tag.call();
+        }
+        String ref = Constants.R_TAGS + aTag;
+        for (PushResult r : seedGit.push().setRemote("origin")
+                .setRefSpecs(new RefSpec(ref + ":" + ref)).call())
+        {
+            RemoteRefUpdate u = r.getRemoteUpdate(ref);
+            if (u == null || u.getStatus() != RemoteRefUpdate.Status.OK)
+            {
+                throw new IOException("the fixture's push of tag " + aTag + " was rejected: "
+                        + (u == null ? "no result" : u.getStatus() + " " + u.getMessage()));
+            }
+        }
+        return commit;
+    }
+
+
+    /**
+     * As a colleague who rewrites history: replaces the remote branch by ONE new commit on top of
+     * the remote default branch — a force-push, so whatever the branch held is no longer reachable
+     * from it. Returns the new commit; the seed clone is back on the branch it was on.
+     */
+    public RevCommit forcePush(String aBranch, Map<String, String> aFiles, String aMessage)
+        throws IOException, GitAPIException
+    {
+        Repository repo = seedGit.getRepository();
+        String before = repo.getBranch();
+        String scratch = "rewrite-of-" + aBranch;
+        seedGit.fetch().setRemote("origin").setRemoveDeletedRefs(true).call();
+        seedGit.checkout().setName(scratch).setCreateBranch(true).setForceRefUpdate(true)
+                .setStartPoint("origin/" + DEFAULT_BRANCH).call();
+        for (Map.Entry<String, String> f : aFiles.entrySet())
+        {
+            Path p = seed.resolve(f.getKey());
+            Files.createDirectories(p.getParent());
+            Files.writeString(p, f.getValue(), StandardCharsets.UTF_8);
+            seedGit.add().addFilepattern(f.getKey()).call();
+        }
+        RevCommit commit = seedGit.commit().setMessage(aMessage)
+                .setAuthor("Seed Colleague", "seed@example.test")
+                .setCommitter("Seed Colleague", "seed@example.test").call();
+        String ref = Constants.R_HEADS + aBranch;
+        for (PushResult r : seedGit.push().setRemote("origin").setForce(true)
+                .setRefSpecs(new RefSpec("+" + Constants.R_HEADS + scratch + ":" + ref)).call())
+        {
+            RemoteRefUpdate u = r.getRemoteUpdate(ref);
+            if (u == null || u.getStatus() != RemoteRefUpdate.Status.OK)
+            {
+                throw new IOException("the fixture's force-push of " + aBranch + " was rejected: "
+                        + (u == null ? "no result" : u.getStatus() + " " + u.getMessage()));
+            }
+        }
+        seedGit.checkout().setName(before).call();
+        seedGit.branchDelete().setBranchNames(scratch).setForce(true).call();
         return commit;
     }
 

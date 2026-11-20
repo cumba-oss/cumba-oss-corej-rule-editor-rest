@@ -5,19 +5,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import net.cumba.corej.editor.config.EditorProperties;
-import net.cumba.corej.editor.forge.ForgeCredentials;
-import net.cumba.corej.editor.git.AnonymousClone;
 import net.cumba.corej.editor.git.BranchInfo;
 import net.cumba.corej.editor.git.WorkspaceService;
 import net.cumba.corej.editor.session.AccessMode;
-import net.cumba.corej.editor.session.SessionCredentials;
 import net.cumba.corej.editor.session.SessionUser;
 import net.cumba.corej.editor.testing.FakeForge;
 import net.cumba.corej.editor.testing.RemoteRepo;
+import net.cumba.corej.editor.testing.Stores;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +37,8 @@ class RepositoryControllerTest
 
     private WorkspaceService service;
 
+    private Stores stores;
+
     private RepositoryController controller;
 
     @BeforeEach
@@ -50,11 +49,13 @@ class RepositoryControllerTest
         props.getRepository().setUrl(remote.url());
         props.getRepository().setAllowFile(true); // the fixture remote is file:// (L3: tests only)
         props.setWorkspaceRoot(tmp.resolve("workspaces").toString());
-        service = new WorkspaceService(props);
+        // every fetch a test asks for reaches the remote (the default answers a second fetch
+        // within 30 s from the store as it is)
+        props.getSharedStore().setMinFetchInterval(java.time.Duration.ZERO);
+        stores = Stores.of(props);
+        service = stores.workspaces(props);
         FakeForge forge = new FakeForge();
-        controller = new RepositoryController(
-                new Access(service, new AnonymousClone(props, forge), Duration.ofSeconds(30)),
-                forge, props);
+        controller = new RepositoryController(stores.access(props, service, forge), forge, props);
     }
 
 
@@ -62,6 +63,7 @@ class RepositoryControllerTest
     void tearDown()
     {
         service.closeAll();
+        stores.close();
         remote.close();
     }
 
@@ -69,8 +71,7 @@ class RepositoryControllerTest
     private static MockHttpServletRequest request()
     {
         MockHttpSession session = new MockHttpSession();
-        session.setAttribute(SessionCredentials.ATTRIBUTE,
-                new SessionCredentials(new ForgeCredentials("mw", "token")));
+        Stores.logIn(session, "mw", "main");
         MockHttpServletRequest r = new MockHttpServletRequest("GET", "/api/branches");
         r.setSession(session);
         return r;

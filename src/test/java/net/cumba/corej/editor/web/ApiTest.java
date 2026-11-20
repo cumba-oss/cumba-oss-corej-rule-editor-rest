@@ -7,6 +7,7 @@ import static net.cumba.corej.editor.web.ApiTestSupport.freshClient;
 import static net.cumba.corej.editor.web.ApiTestSupport.json;
 import static net.cumba.corej.editor.web.ApiTestSupport.login;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -17,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.file.Files;
 import java.util.Map;
 import net.cumba.corej.editor.HomeStaysCleanExtension;
 import net.cumba.corej.editor.testing.FakeForge;
@@ -199,15 +201,15 @@ class ApiTest
 
 
     @Test
-    void aReadOnlySessionMaySwitchAndDeleteItsOwnLocalBranches() throws Exception
+    void aReadOnlySessionSwitchesItsViewWithoutABranch() throws Exception
     {
-        // RS1 / RS4, ruled RS-Q1 (c) / RS-Q3 (a) by PLAN-rule-editor §5.1 item 6: a read-only user
-        // picks any branch to review it; deleting one touches only the own clone and still refuses
-        // unpushed work. Pins intended behaviour (green before the fix too).
+        // PLAN-rule-editor §5.1 item 6 keeps its right - a read-only user picks any branch to
+        // review it - but a switch moves the session's VIEW only (PLAN-bugfix-rule-editor-no-
+        // storage-for-readonly 3.3): no local branch and nothing on disk, so there is no branch
+        // of the reader's own to delete either. (Before: the switch created a local branch in a
+        // clone of the reader's own, and the delete removed it.)
         ApiTestSupport.remote().commitAndPush("rv-review", Map.of("README.md", "# review\n"),
                 "review me");
-        ApiTestSupport.remote().commitAndPush("rv-pruned", Map.of("README.md", "# pruned\n"),
-                "pruned later");
         MockHttpSession reader = login(mvc, "rv", FakeForge.READ_TOKEN);
         String csrf = csrf(mvc, reader);
         mvc.perform(get("/api/branches").param("fetch", "true").session(reader))
@@ -216,33 +218,41 @@ class ApiTest
         String home = at.path("branch").asString();
         for (String name : new String[]
         {
-                "rv-review", "rv-pruned", home
+                "rv-review", home
         })
         {
-            mvc.perform(json(post("/api/branches/switch"), reader, csrf,
-                    "{\"name\":\"" + name + "\",\"branch\":\"" + at.path("branch").asString()
-                            + "\",\"head\":\"" + at.path("head").asString() + "\"}"))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.current").value(name));
+            JsonNode switched = body(mvc
+                    .perform(json(post("/api/branches/switch"), reader, csrf,
+                            "{\"name\":\"" + name + "\",\"branch\":\""
+                                    + at.path("branch").asString() + "\",\"head\":\""
+                                    + at.path("head").asString() + "\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.current").value(name))
+                    .andReturn());
+            assertEquals("REMOTE", branchKind(switched, "rv-review"),
+                    "the view moved; no local branch was made");
+            assertEquals("REMOTE", branchKind(switched, home));
             at = body(mvc.perform(get("/api/status").session(reader)).andReturn());
+            assertEquals(name, at.path("branch").asString());
+            assertEquals(ApiTestSupport.remote().tip(name).name(), at.path("head").asString(),
+                    "the view reads the branch's commit");
         }
-
-        // pushed and not checked out: deleted from the own clone, the remote keeps it
-        JsonNode deleted = body(mvc.perform(
-                json(post("/api/branches/delete"), reader, csrf, "{\"name\":\"rv-review\"}"))
-                .andExpect(status().isOk()).andReturn());
-        assertEquals("REMOTE", branchKind(deleted, "rv-review"), "only the local branch went");
-
-        // pruned upstream: no tracking ref and no push of it recorded, so unpushed — refused
-        ApiTestSupport.remote().deleteRemoteBranch("rv-pruned");
-        mvc.perform(get("/api/branches").param("fetch", "true").session(reader))
-                .andExpect(status().isOk());
-        assertEquals("UNPUSHED",
+        // a stale stamp is refused like everywhere else
+        assertEquals("STALE",
+                problem(mvc
+                        .perform(json(post("/api/branches/switch"), reader, csrf,
+                                "{\"name\":\"rv-review\",\"branch\":\"" + home + "\",\"head\":\""
+                                        + "0000000000000000000000000000000000000000\"}"))
+                        .andExpect(status().isConflict()).andReturn()));
+        assertEquals("READ_ONLY",
                 problem(mvc
                         .perform(json(post("/api/branches/delete"), reader, csrf,
-                                "{\"name\":\"rv-pruned\"}"))
-                        .andExpect(status().isConflict()).andReturn()));
-        JsonNode after = body(mvc.perform(get("/api/branches").session(reader)).andReturn());
-        assertEquals("LOCAL", branchKind(after, "rv-pruned"), "still in the clone");
+                                "{\"name\":\"rv-review\"}"))
+                        .andExpect(status().isForbidden()).andReturn()),
+                "a read-only session owns no branch");
+        assertFalse(
+                Files.exists(ApiTestSupport.root().resolve("workspaces-api")
+                        .resolve(String.valueOf(FakeForge.READER.id()))),
+                "and no workspace of its own on disk");
     }
 
 
@@ -343,7 +353,9 @@ class ApiTest
         mvc.perform(get("/api/status").session(s)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.uncommitted[0].path").value(RemoteRepo.CHECK_A))
                 .andExpect(jsonPath("$.uncommitted[0].kind").value("MODIFIED"))
-                .andExpect(jsonPath("$.unpushed.unpushed").value(true))
+                // saved, not committed: the branch itself holds nothing the forge lacks yet
+                // (its head is the remote default branch's); "uncommitted" is its own state
+                .andExpect(jsonPath("$.unpushed.unpushed").value(false))
                 .andExpect(jsonPath("$.unpushed.hasTrackingRef").value(false));
         mvc.perform(get("/api/explorer").session(s)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.families[0].rules[0].marker").value("MODIFIED"));
@@ -364,6 +376,10 @@ class ApiTest
         assertEquals("edit A via API", committed.path("commit").path("message").asString());
         assertEquals("Michael", committed.path("commit").path("author").asString());
         head = committed.path("head").asString();
+        mvc.perform(get("/api/status").session(s)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unpushed.unpushed").value(true))
+                .andExpect(jsonPath("$.unpushed.aheadCount").value(1))
+                .andExpect(jsonPath("$.unpushed.commits[0].sha").value(head));
         assertEquals("NOTHING_TO_COMMIT",
                 problem(mvc
                         .perform(json(post("/api/commit"), s, csrf,

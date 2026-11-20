@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.time.Duration;
+import java.time.InstantSource;
 import java.util.List;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.config.RepositoryCoordinates;
@@ -12,7 +13,10 @@ import net.cumba.corej.editor.forge.ForgeClient;
 import net.cumba.corej.editor.forge.ForgeCredentials;
 import net.cumba.corej.editor.forge.ForgeUser;
 import net.cumba.corej.editor.forge.RepositoryAccess;
-import net.cumba.corej.editor.git.WorkspaceService;
+import net.cumba.corej.editor.git.EvictionTombstones;
+import net.cumba.corej.editor.git.RefKey;
+import net.cumba.corej.editor.git.SharedStore;
+import net.cumba.corej.editor.git.StoreState;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -27,12 +31,23 @@ import org.springframework.stereotype.Service;
 
 /**
  * Login and logout (§5.1.2–5.1.5). The probe: {@code GET /user} → identity; {@code GET /repos/…} →
- * {@code pull} or refused; {@code push} AND a successful receive-pack advertisement → edit mode
- * (review M4), else read-only. Then: session id rotated, the CSRF token rotated (security review
- * INFO: {@code changeSessionId} keeps the attributes, the pre-login token among them), the session
- * lifetime raised from the short pre-login one to {@code server.servlet.session.timeout} (security
- * review L2), the token stored as a transient session attribute, the principal saved in the
- * security context, and the workspace cloned with the user's own token if it does not exist yet.
+ * {@code pull} or refused; the upload-pack advertisement with the user's own token — the git-level
+ * proof that the token can READ, at every login (PLAN-bugfix-rule-editor-no-storage-for-readonly
+ * 3.3: the API flag alone describes the role, and readers share one object store); {@code push} AND
+ * a successful receive-pack advertisement → edit mode (review M4), else read-only. Then the shared
+ * store is refreshed when it is older than {@code editor.shared-store.max-age}, the session id
+ * rotated, the CSRF token rotated (security review INFO: {@code changeSessionId} keeps the
+ * attributes, the pre-login token among them), the session lifetime raised from the short pre-login
+ * one to {@code server.servlet.session.timeout} (security review L2), the token and the session's
+ * view stored as transient session attributes, the session counted as a live one of its user
+ * ({@link ActiveSessions}), and the principal saved in the security context. A user whose workspace
+ * the server removed (a tombstone, {@link EvictionTombstones}) continues on the branch that
+ * workspace was on, when the forge still has it.
+ *
+ * <p>
+ * ⛔ A login creates NO workspace: a user without write access never costs the server a clone (the
+ * bug this class had — every login cloned the whole repository, read-only users included).
+ * </p>
  */
 @Service
 public class LoginService
@@ -48,7 +63,13 @@ public class LoginService
 
     private final EditorProperties properties;
 
-    private final WorkspaceService workspaces;
+    private final SharedStore store;
+
+    private final ActiveSessions sessions;
+
+    private final EvictionTombstones tombstones;
+
+    private final InstantSource clock;
 
     private final SecurityContextRepository contexts;
 
@@ -61,21 +82,25 @@ public class LoginService
 
     /**
      * Creates the service over the injected forge client, editor settings (the repository and its
-     * configured default branch), workspaces, security-context and CSRF token stores, and the
-     * post-login session lifetime {@code server.servlet.session.timeout} (default eight hours).
+     * configured default branch), shared store, live-session count, workspace tombstones, clock,
+     * security-context and CSRF token stores, and the post-login session lifetime
+     * {@code server.servlet.session.timeout} (default eight hours).
      *
      * @throws IllegalArgumentException
      *             when the configured repository URL is refused
      */
-    public LoginService(ForgeClient aForge, EditorProperties aProperties,
-            WorkspaceService aWorkspaces, SecurityContextRepository aContexts,
-            CsrfTokenRepository aCsrfTokens,
+    public LoginService(ForgeClient aForge, EditorProperties aProperties, SharedStore aStore,
+            ActiveSessions aSessions, EvictionTombstones aTombstones, InstantSource aClock,
+            SecurityContextRepository aContexts, CsrfTokenRepository aCsrfTokens,
             @Value("${server.servlet.session.timeout:8h}") Duration aSessionTimeout)
     {
         forge = aForge;
         repository = aProperties.coordinates();
         properties = aProperties;
-        workspaces = aWorkspaces;
+        store = aStore;
+        sessions = aSessions;
+        tombstones = aTombstones;
+        clock = aClock;
         contexts = aContexts;
         csrfTokens = aCsrfTokens;
         sessionTimeout = aSessionTimeout;
@@ -83,10 +108,15 @@ public class LoginService
 
 
     /**
-     * Probes the forge, establishes the session and prepares the workspace.
+     * Probes the forge, refreshes the shared store when it is stale and establishes the session,
+     * looking at the default branch.
      *
      * @throws net.cumba.corej.editor.error.EditorException
-     *             401 {@code FORGE_REFUSED}, 502 {@code FORGE_UNAVAILABLE}
+     *             401 {@code FORGE_REFUSED} when the token is bad, cannot read the repository by
+     *             the API's account, or is refused by the git endpoint; 502
+     *             {@code FORGE_UNAVAILABLE} when the forge did not answer, the store's first fetch
+     *             failed, or the repository lacks the default branch; 503 {@code WORKSPACE_BUSY}
+     *             when a running fetch of the store did not end in time
      */
     public SessionUser login(ForgeCredentials aCredentials, HttpServletRequest aRequest,
             HttpServletResponse aResponse)
@@ -98,16 +128,42 @@ public class LoginService
             throw Errors.forgeRefused(
                     "the token cannot read " + repository.owner() + "/" + repository.name());
         }
+        // what the probe covers is what the store held BEFORE it was sent: content that arrives
+        // while the forge answers is not credited to this probe (the first read re-probes)
+        StoreState covered = store.state().orElse(null);
+        switch (forge.canUploadPack(aCredentials, repository))
+        {
+        case REFUSED -> throw Errors.forgeRefused("the forge's git endpoint refused the token for "
+                + repository.owner() + "/" + repository.name());
+        case UNAVAILABLE -> throw Errors
+                .forgeUnavailable("the forge's git endpoint did not answer the read probe");
+        case ALLOWED ->
+        {
+            // the token can fetch: go on
+        }
+        }
+        SessionView view = new SessionView(RefKey.branch(defaultBranchOf(access)),
+                new SessionView.Probed(covered, clock.instant()), access.privateRepository());
         boolean write = access.push() && forge.canReceivePack(aCredentials, repository);
-        String defaultBranch = properties.getRepository().configuredDefaultBranch()
-                .orElse(access.defaultBranch());
+        String defaultBranch = view.ref().name();
         SessionUser principal = new SessionUser(user.id(), user.login(), user.name(), user.email(),
                 write ? AccessMode.EDIT : AccessMode.READ_ONLY, defaultBranch);
 
         SessionCredentials credentials = new SessionCredentials(aCredentials);
-        // the clone first: a failed clone leaves no half-established session behind; the
-        // identity and the last use are marked by the session's first request, under the lock
-        workspaces.workspace(principal.id(), defaultBranch, credentials.git());
+        // the store first: a failed first fetch leaves no half-established session behind
+        StoreState state = store.refresh(view.fetchCredentials(credentials),
+                properties.getSharedStore().getMaxAge());
+        if (state.ref(view.ref()).isEmpty())
+        {
+            throw Errors.forgeUnavailable("the repository has no branch '" + defaultBranch + "'");
+        }
+        // a removed workspace's AUTHOR continues where that workspace was, never silently
+        // elsewhere. A read-only session owns no workspace and writes nothing: its view stays
+        if (write)
+        {
+            tombstones.read(user.id()).map(t -> RefKey.branch(t.branch()))
+                    .filter(branch -> state.ref(branch).isPresent()).ifPresent(view::moveTo);
+        }
 
         HttpSession existing = aRequest.getSession(false);
         if (existing != null)
@@ -120,6 +176,8 @@ public class LoginService
         // a token the client saw before the login is worthless after it: the SPA re-fetches
         csrfTokens.saveToken(null, aRequest, aResponse);
         session.setAttribute(SessionCredentials.ATTRIBUTE, credentials);
+        session.setAttribute(SessionView.ATTRIBUTE, view);
+        sessions.opened(session, user.id());
         Authentication auth = UsernamePasswordAuthenticationToken.authenticated(principal, null,
                 List.of(new SimpleGrantedAuthority(write ? ROLE_EDIT : ROLE_READ)));
         SecurityContext context = holder.createEmptyContext();
@@ -127,6 +185,12 @@ public class LoginService
         holder.setContext(context);
         contexts.saveContext(context, aRequest, aResponse);
         return principal;
+    }
+
+
+    private String defaultBranchOf(RepositoryAccess aAccess)
+    {
+        return properties.getRepository().configuredDefaultBranch().orElse(aAccess.defaultBranch());
     }
 
 

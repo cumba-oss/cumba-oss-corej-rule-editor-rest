@@ -121,6 +121,30 @@ abstract class HttpForgeClient implements ForgeClient
 
 
     @Override
+    public Probe canUploadPack(ForgeCredentials aCredentials, RepositoryCoordinates aRepository)
+    {
+        HttpRequest req = HttpRequest.newBuilder(advertisement(aRepository, "git-upload-pack"))
+                .GET().timeout(TIMEOUT).header("Authorization", aCredentials.basicAuthorization())
+                .header("User-Agent", USER_AGENT).build();
+        int status;
+        try
+        {
+            status = send(req, "the upload-pack probe").statusCode();
+        }
+        catch (EditorException e)
+        {
+            // no answer is not a refusal: the caller keeps the session
+            return Probe.UNAVAILABLE;
+        }
+        if (status == 200)
+        {
+            return Probe.ALLOWED;
+        }
+        return status == 401 || status == 403 || status == 404 ? Probe.REFUSED : Probe.UNAVAILABLE;
+    }
+
+
+    @Override
     public boolean anonymouslyReadable(RepositoryCoordinates aRepository)
     {
         HttpRequest req = HttpRequest.newBuilder(advertisement(aRepository, "git-upload-pack"))

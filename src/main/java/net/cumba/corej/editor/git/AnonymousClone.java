@@ -1,10 +1,10 @@
 package net.cumba.corej.editor.git;
 
 import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 import net.cumba.corej.editor.config.EditorProperties;
@@ -15,24 +15,31 @@ import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.Ref;
-import org.eclipse.jgit.lib.StoredConfig;
-import org.eclipse.jgit.transport.RefSpec;
 import org.jspecify.annotations.Nullable;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * The optional anonymous read mode (§5.1.6, RE-Q12): a server-owned BARE clone of the default
- * branch under {@code <workspace-root>/.anonymous.git}, fetched without credentials. Reads are
- * served from a commit {@link SnapshotSource snapshot} (§5.8.4), never from a working tree. Every
- * refresh first re-probes anonymous visibility, and the mode switches itself off when the probe
- * fails: a repository turned private must stop being served.
+ * The optional anonymous read mode (§5.1.6, RE-Q12): the default branch of a PUBLIC repository,
+ * served read-only to unauthenticated users. Since PLAN-bugfix-rule-editor-no-storage-for-readonly
+ * it is the anonymous face of the {@link SharedStore} — the default branch's tree, read through
+ * {@link RefTrees} — and no longer a clone of its own (the former
+ * {@code <workspace-root>/.anonymous.git} is deleted at start-up).
+ *
+ * <p>
+ * Every refresh first re-probes anonymous visibility, and the mode switches itself off when the
+ * probe fails: a repository turned private must stop being served. What is served moves ONLY in a
+ * refresh, after its own probe succeeded — never because an authenticated user's fetch moved the
+ * store — so an anonymous reader never sees a commit the store received after the repository turned
+ * private. An anonymous refresh fetches without credentials.
+ * </p>
  */
 @Component
 public class AnonymousClone
 {
 
-    static final String DIR = ".anonymous.git";
+    /** The clone this mode owned before the shared store; removed at start-up when found. */
+    static final String LEGACY_DIR = ".anonymous.git";
 
     private static final System.Logger LOG = System.getLogger(AnonymousClone.class.getName());
 
@@ -42,15 +49,21 @@ public class AnonymousClone
 
     private final Optional<String> configuredDefaultBranch;
 
-    private final Path dir;
+    private final Path legacyDir;
 
     private final ForgeClient forge;
 
     private final int gitTimeoutSeconds;
 
-    private volatile boolean enabled;
+    private final SharedStore store;
 
-    private volatile @Nullable Git git;
+    private final RefTrees trees;
+
+    private final Duration minFetchInterval;
+
+    private final boolean deprecatedIntervalSet;
+
+    private volatile boolean enabled;
 
     private volatile @Nullable Snapshot snapshot;
 
@@ -61,31 +74,66 @@ public class AnonymousClone
 
     /**
      * Reads the settings: whether the mode is configured ({@code editor.anonymous.enabled}), the
-     * repository and its configured default branch, the clone directory under the workspace root,
-     * the git timeout. Touches neither the disk nor the network; the first refresh runs after
-     * construction.
+     * repository and its configured default branch, the git timeout, and how fresh a fetch another
+     * trigger made may be to serve as this mode's refresh
+     * ({@code editor.shared-store.min-fetch-interval}). Touches neither the disk nor the network;
+     * the first refresh runs after construction.
      *
      * @throws IllegalArgumentException
      *             when the configured repository URL is refused
      */
-    public AnonymousClone(EditorProperties aProperties, ForgeClient aForge)
+    public AnonymousClone(EditorProperties aProperties, ForgeClient aForge, SharedStore aStore,
+            RefTrees aTrees)
     {
         configured = aProperties.getAnonymous().isEnabled();
         repository = aProperties.coordinates();
         configuredDefaultBranch = aProperties.getRepository().configuredDefaultBranch();
-        dir = aProperties.workspaceRootPath().resolve(DIR);
+        legacyDir = aProperties.workspaceRootPath().resolve(LEGACY_DIR);
         forge = aForge;
         gitTimeoutSeconds = WorkspaceService.timeoutSeconds(aProperties);
+        store = aStore;
+        trees = aTrees;
+        minFetchInterval = aProperties.getSharedStore().getMinFetchInterval();
+        deprecatedIntervalSet = aProperties.getAnonymous().getRefreshInterval() != null;
     }
 
 
     @PostConstruct
     void start()
     {
+        reclaimLegacyClone();
+        if (deprecatedIntervalSet)
+        {
+            LOG.log(System.Logger.Level.WARNING,
+                    "editor.anonymous.refresh-interval is deprecated: set "
+                            + "editor.shared-store.refresh-interval (the old key is honoured for "
+                            + "one more release, unless the new one is set)");
+        }
         enabled = configured;
         if (enabled)
         {
             refresh();
+        }
+    }
+
+
+    /** The shared store replaced the mode's own clone: reclaim it, whatever the mode is now. */
+    private void reclaimLegacyClone()
+    {
+        if (!Files.isDirectory(legacyDir))
+        {
+            return;
+        }
+        try
+        {
+            WorkspaceService.deleteTree(legacyDir);
+            LOG.log(System.Logger.Level.INFO,
+                    "removed {0}: anonymous reads are served from the shared store", legacyDir);
+        }
+        catch (IOException e)
+        {
+            LOG.log(System.Logger.Level.WARNING,
+                    "could not remove the obsolete " + legacyDir + ": delete it by hand", e);
         }
     }
 
@@ -105,12 +153,13 @@ public class AnonymousClone
 
 
     /**
-     * The periodic {@link #refresh()}, every {@code editor.anonymous.refresh-interval} (default ten
-     * minutes) after the previous one ended; a no-op while the mode is off, so a mode a failed
-     * probe switched off stays off.
+     * The periodic {@link #refresh()}, every {@code editor.shared-store.refresh-interval} (default
+     * ten minutes) after the previous one ended; a no-op while the mode is off, so a mode a failed
+     * probe switched off stays off — and a private repository is never fetched on a schedule: only
+     * its users' own tokens fetch it.
      */
-    @Scheduled(fixedDelayString = "${editor.anonymous.refresh-interval:PT10M}",
-            initialDelayString = "${editor.anonymous.refresh-interval:PT10M}")
+    @Scheduled(fixedDelayString = "${editor.shared-store.refresh-interval:PT10M}",
+            initialDelayString = "${editor.shared-store.refresh-interval:PT10M}")
     public void scheduledRefresh()
     {
         if (enabled)
@@ -121,12 +170,12 @@ public class AnonymousClone
 
 
     /**
-     * Re-probes visibility, then fetches the default branch and moves the snapshot. Never throws: a
-     * failure logs, keeps the previous snapshot, and — for a failed visibility probe — disables the
-     * mode. A no-op while {@code editor.anonymous.enabled} is false: the configuration decides
-     * whether the mode exists, a caller never switches it on.
+     * Re-probes visibility, then refreshes the shared store without credentials and moves the
+     * snapshot to the default branch's commit. Never throws: a failure logs, keeps the previous
+     * snapshot, and — for a failed visibility probe — disables the mode. A no-op while
+     * {@code editor.anonymous.enabled} is false: the configuration decides whether the mode exists,
+     * a caller never switches it on.
      */
-    @SuppressWarnings("PMD.CloseResource") // the Git handle is owned by this bean, closed in stop()
     public synchronized void refresh()
     {
         if (!configured)
@@ -148,18 +197,14 @@ public class AnonymousClone
         }
         try
         {
-            Git g = openOrInit();
-            String branch = resolveDefaultBranch(g);
-            g.fetch().setRemote(Workspace.ORIGIN)
-                    .setRefSpecs(new RefSpec(
-                            "+" + Constants.R_HEADS + branch + ":" + Constants.R_HEADS + branch))
-                    .setTimeout(gitTimeoutSeconds).call();
-            ObjectId commit = g.getRepository().resolve(Constants.R_HEADS + branch);
+            String branch = resolveDefaultBranch();
+            StoreState state = store.refresh(null, minFetchInterval);
+            ObjectId commit = state.heads().get(branch);
             if (commit == null)
             {
                 throw new IOException("the remote has no branch '" + branch + "'");
             }
-            snapshot = new Snapshot(branch, commit, new SnapshotSource(g.getRepository(), commit));
+            snapshot = new Snapshot(branch, commit, trees.source(commit));
             enabled = true;
         }
         catch (IOException | GitAPIException | RuntimeException e)
@@ -169,39 +214,14 @@ public class AnonymousClone
     }
 
 
-    @SuppressWarnings("PMD.CloseResource") // stored in the field, closed in stop()
-    private Git openOrInit() throws IOException, GitAPIException
-    {
-        Git g = git;
-        if (g != null)
-        {
-            return g;
-        }
-        if (Files.isDirectory(dir.resolve("objects")))
-        {
-            g = Git.open(dir.toFile());
-        }
-        else
-        {
-            Files.createDirectories(dir);
-            g = Git.init().setBare(true).setDirectory(dir.toFile()).call();
-            StoredConfig c = g.getRepository().getConfig();
-            c.setString("remote", Workspace.ORIGIN, "url", repository.url());
-            c.save();
-        }
-        git = g;
-        return g;
-    }
-
-
     /** The configured default branch, else the remote's HEAD symref. */
-    private String resolveDefaultBranch(Git aGit) throws GitAPIException
+    private String resolveDefaultBranch() throws GitAPIException
     {
         if (configuredDefaultBranch.isPresent())
         {
             return configuredDefaultBranch.get();
         }
-        Map<String, Ref> refs = aGit.lsRemote().setRemote(Workspace.ORIGIN)
+        Map<String, Ref> refs = Git.lsRemoteRepository().setRemote(repository.url())
                 .setTimeout(gitTimeoutSeconds).callAsMap();
         Ref head = refs.get(Constants.HEAD);
         if (head != null && head.isSymbolic()
@@ -211,18 +231,5 @@ public class AnonymousClone
         }
         throw new IllegalStateException("the remote does not advertise a default branch; "
                 + "set editor.repository.default-branch");
-    }
-
-
-    @PreDestroy
-    @SuppressWarnings("PMD.CloseResource") // this IS the close
-    void stop()
-    {
-        Git g = git;
-        if (g != null)
-        {
-            g.close();
-            git = null;
-        }
     }
 }

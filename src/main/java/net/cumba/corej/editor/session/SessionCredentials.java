@@ -26,6 +26,13 @@ public final class SessionCredentials
     }
 
 
+    /** The credentials as the forge's HTTP probes take them; the record masks the token. */
+    public ForgeCredentials forge()
+    {
+        return credentials;
+    }
+
+
     /** A fresh provider for one git operation. */
     public CredentialsProvider git()
     {

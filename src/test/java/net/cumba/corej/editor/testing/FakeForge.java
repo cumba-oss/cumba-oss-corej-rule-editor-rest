@@ -40,6 +40,14 @@ public final class FakeForge implements ForgeClient
 
     private final AtomicInteger receivePackProbes = new AtomicInteger();
 
+    private final Map<String, Probe> uploadPack = new ConcurrentHashMap<>();
+
+    private final Map<String, AtomicInteger> uploadPackProbes = new ConcurrentHashMap<>();
+
+    private volatile Runnable duringUploadPackProbe = () ->
+    {
+    };
+
     /**
      * A forge knowing {@link #WRITE_TOKEN} (the writer, push rights, pushable), {@link #READ_TOKEN}
      * (the reader, pull only) and {@link #ROLE_ONLY_TOKEN} (the writer, push rights, not pushable);
@@ -68,6 +76,35 @@ public final class FakeForge implements ForgeClient
     public void setAnonymouslyReadable(boolean aReadable)
     {
         anonymouslyReadable = aReadable;
+    }
+
+
+    /**
+     * What the git endpoint answers {@code aToken}'s upload-pack advertisement from now on: served,
+     * refused (the token was revoked) or no answer (the forge is down or throttling). Every token
+     * is served until a test says otherwise.
+     */
+    public void uploadPack(String aToken, Probe aOutcome)
+    {
+        uploadPack.put(aToken, aOutcome);
+    }
+
+
+    /** How many upload-pack probes {@code aToken} has sent. */
+    public int uploadPackProbes(String aToken)
+    {
+        AtomicInteger n = uploadPackProbes.get(aToken);
+        return n == null ? 0 : n.get();
+    }
+
+
+    /**
+     * Runs while a probe is "in flight": after it was counted, before it is answered. A test parks
+     * a probe here, or lets something happen meanwhile.
+     */
+    public void duringUploadPackProbe(Runnable aAction)
+    {
+        duringUploadPackProbe = aAction;
     }
 
 
@@ -108,6 +145,16 @@ public final class FakeForge implements ForgeClient
     {
         receivePackProbes.incrementAndGet();
         return grant(aCredentials).receivePack();
+    }
+
+
+    @Override
+    public Probe canUploadPack(ForgeCredentials aCredentials, RepositoryCoordinates aRepository)
+    {
+        uploadPackProbes.computeIfAbsent(aCredentials.token(), t -> new AtomicInteger())
+                .incrementAndGet();
+        duringUploadPackProbe.run();
+        return uploadPack.getOrDefault(aCredentials.token(), Probe.ALLOWED);
     }
 
 

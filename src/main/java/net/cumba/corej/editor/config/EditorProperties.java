@@ -47,6 +47,8 @@ public class EditorProperties
 
     private final Store store = new Store();
 
+    private final SharedStoreSettings sharedStore = new SharedStoreSettings();
+
     public Repository getRepository()
     {
         return repository;
@@ -110,6 +112,16 @@ public class EditorProperties
     public Store getStore()
     {
         return store;
+    }
+
+
+    /**
+     * {@code editor.shared-store.*}: the one object store every reader shares, its refresh and the
+     * read authorisation's re-probe. Not {@code editor.store.*}, which seeds the metadata store.
+     */
+    public SharedStoreSettings getSharedStore()
+    {
+        return sharedStore;
     }
 
 
@@ -274,7 +286,11 @@ public class EditorProperties
     public static class Workspace
     {
 
-        private int retentionDays = 90;
+        private Duration retentionClean = Duration.ofDays(1);
+
+        private @Nullable Duration retentionWithWork;
+
+        private @Nullable Integer retentionDays;
 
         private Duration retentionInterval = Duration.ofHours(6);
 
@@ -282,14 +298,154 @@ public class EditorProperties
 
         private Duration gitTimeout = Duration.ofSeconds(60);
 
-        public int getRetentionDays()
+        private int maxCount = 50;
+
+        private long maxBytes;
+
+        private Duration evictIdle = Duration.ofHours(1);
+
+        /**
+         * {@code editor.workspace.max-count}: the most author workspaces the server holds; 0 = no
+         * limit. READ AT STARTUP — restart the service to change it (RO-Q3). At the limit a new
+         * author's first save evicts the least recently used workspace that holds no work and whose
+         * user is away, or is refused ({@code 503 WORKSPACE_CAPACITY}).
+         */
+        public int getMaxCount()
+        {
+            return maxCount;
+        }
+
+
+        public void setMaxCount(int aMaxCount)
+        {
+            if (aMaxCount < 0)
+            {
+                throw new IllegalArgumentException(
+                        "editor.workspace.max-count must be 0 (no limit) or more, not "
+                                + aMaxCount);
+            }
+            maxCount = aMaxCount;
+        }
+
+
+        /**
+         * {@code editor.workspace.max-bytes}: the most bytes the author workspaces may take
+         * together; 0 = no limit. READ AT STARTUP. The shared store and the transient run trees are
+         * not counted.
+         */
+        public long getMaxBytes()
+        {
+            return maxBytes;
+        }
+
+
+        public void setMaxBytes(long aMaxBytes)
+        {
+            if (aMaxBytes < 0)
+            {
+                throw new IllegalArgumentException(
+                        "editor.workspace.max-bytes must be 0 (no limit) or more, not "
+                                + aMaxBytes);
+            }
+            maxBytes = aMaxBytes;
+        }
+
+
+        /**
+         * {@code editor.workspace.evict-idle}: a workspace used within this time is never evicted
+         * for another author. READ AT STARTUP.
+         */
+        public Duration getEvictIdle()
+        {
+            return evictIdle;
+        }
+
+
+        public void setEvictIdle(Duration aEvictIdle)
+        {
+            if (aEvictIdle.isNegative())
+            {
+                throw new IllegalArgumentException(
+                        "editor.workspace.evict-idle must not be negative, not " + aEvictIdle);
+            }
+            evictIdle = aEvictIdle;
+        }
+
+
+        /**
+         * {@code editor.workspace.retention-clean}: a workspace with nothing uncommitted and
+         * nothing unpushed is deleted after this long without use (RO-Q4: one day); zero keeps such
+         * workspaces. READ AT STARTUP. While the deprecated {@code editor.workspace.retention-days}
+         * is still set, that value (in days) is this setting.
+         */
+        public Duration getRetentionClean()
+        {
+            Integer days = retentionDays;
+            return days == null ? retentionClean : Duration.ofDays(days);
+        }
+
+
+        public void setRetentionClean(Duration aRetentionClean)
+        {
+            retentionClean = notNegative("retention-clean", aRetentionClean);
+        }
+
+
+        /**
+         * {@code editor.workspace.retention-with-work}: READ AT STARTUP. A workspace with unsaved
+         * (uncommitted or unpushed) work is deleted after this long without use; that work is lost
+         * (RO-Q4, RO-Q5 (c): seven days when the key is not set). Zero never deletes work — and so
+         * does an installation that still sets the deprecated
+         * {@code editor.workspace.retention-days: 0}, which meant "never delete": an explicit
+         * setting wins over the new default until this key is set itself.
+         */
+        public Duration getRetentionWithWork()
+        {
+            Duration configured = retentionWithWork;
+            if (configured != null)
+            {
+                return configured;
+            }
+            Integer days = retentionDays;
+            return days != null && days == 0 ? Duration.ZERO : Duration.ofDays(7);
+        }
+
+
+        public void setRetentionWithWork(Duration aRetentionWithWork)
+        {
+            retentionWithWork = notNegative("retention-with-work", aRetentionWithWork);
+        }
+
+
+        private static Duration notNegative(String aKey, Duration aValue)
+        {
+            if (aValue.isNegative())
+            {
+                throw new IllegalArgumentException(
+                        "editor.workspace." + aKey + " must be 0 (off) or more, not " + aValue);
+            }
+            return aValue;
+        }
+
+
+        /**
+         * {@code editor.workspace.retention-days}, DEPRECATED: the old name of
+         * {@link #getRetentionClean() retention-clean}, in days, honoured for one release. Null
+         * unless an installation still sets it; the start-up log then names the new key.
+         */
+        public @Nullable Integer getRetentionDays()
         {
             return retentionDays;
         }
 
 
-        public void setRetentionDays(int aRetentionDays)
+        public void setRetentionDays(@Nullable Integer aRetentionDays)
         {
+            if (aRetentionDays != null && aRetentionDays < 0)
+            {
+                throw new IllegalArgumentException("editor.workspace.retention-days must be 0 "
+                        + "(off) or more, not " + aRetentionDays);
+            }
             retentionDays = aRetentionDays;
         }
 
@@ -373,7 +529,7 @@ public class EditorProperties
 
         private boolean enabled;
 
-        private Duration refreshInterval = Duration.ofMinutes(10);
+        private @Nullable Duration refreshInterval;
 
         private int searchesPerMinute = 30;
 
@@ -391,13 +547,19 @@ public class EditorProperties
         }
 
 
-        public Duration getRefreshInterval()
+        /**
+         * {@code editor.anonymous.refresh-interval}, DEPRECATED: the alias of
+         * {@code editor.shared-store.refresh-interval} for one release (the packaged
+         * {@code application.yaml} lets the new key default to this one). Null unless an
+         * installation still sets it; the start-up log then names the new key.
+         */
+        public @Nullable Duration getRefreshInterval()
         {
             return refreshInterval;
         }
 
 
-        public void setRefreshInterval(Duration aRefreshInterval)
+        public void setRefreshInterval(@Nullable Duration aRefreshInterval)
         {
             refreshInterval = aRefreshInterval;
         }
@@ -733,6 +895,159 @@ public class EditorProperties
         public void setPreLoginSessionTimeout(Duration aPreLoginSessionTimeout)
         {
             preLoginSessionTimeout = aPreLoginSessionTimeout;
+        }
+    }
+
+
+    /**
+     * {@code editor.shared-store.*} (PLAN-bugfix-rule-editor-no-storage-for-readonly 3.6): the bare
+     * repository {@code <workspace-root>/.store.git} that holds every object fetched from the
+     * forge, once, for all readers. Every duration is refused when negative: the binding fails, and
+     * with it the start.
+     */
+    public static class SharedStoreSettings
+    {
+
+        private Duration maxAge = Duration.ofMinutes(1);
+
+        private Duration minFetchInterval = Duration.ofSeconds(30);
+
+        private Duration refreshInterval = Duration.ofMinutes(10);
+
+        private Duration reprobeInterval = Duration.ofMinutes(5);
+
+        private Duration probeGrace = Duration.ofMinutes(30);
+
+        private Duration sourceIdle = Duration.ofHours(2);
+
+        private int warnPacks = 200;
+
+        private static Duration notNegative(String aKey, Duration aValue)
+        {
+            if (aValue.isNegative())
+            {
+                throw new IllegalArgumentException(
+                        "editor.shared-store." + aKey + " must not be negative, not " + aValue);
+            }
+            return aValue;
+        }
+
+
+        /**
+         * {@code max-age}: a login fetches from the forge when the store's last successful fetch is
+         * older than this.
+         */
+        public Duration getMaxAge()
+        {
+            return maxAge;
+        }
+
+
+        public void setMaxAge(Duration aMaxAge)
+        {
+            maxAge = notNegative("max-age", aMaxAge);
+        }
+
+
+        /**
+         * {@code min-fetch-interval}: a user's fetch within this time of the last successful one is
+         * answered from the store as it is, so many users cannot multiply fetches.
+         */
+        public Duration getMinFetchInterval()
+        {
+            return minFetchInterval;
+        }
+
+
+        public void setMinFetchInterval(Duration aMinFetchInterval)
+        {
+            minFetchInterval = notNegative("min-fetch-interval", aMinFetchInterval);
+        }
+
+
+        /**
+         * {@code refresh-interval}: how often the store is refreshed on a schedule — only while the
+         * repository is served anonymously (a private repository is fetched by its users' own
+         * tokens, never by the server).
+         */
+        public Duration getRefreshInterval()
+        {
+            return refreshInterval;
+        }
+
+
+        public void setRefreshInterval(Duration aRefreshInterval)
+        {
+            refreshInterval = notNegative("refresh-interval", aRefreshInterval);
+        }
+
+
+        /**
+         * {@code reprobe-interval}: how long a session's read authorisation is believed before the
+         * forge is asked again with the session's own token.
+         */
+        public Duration getReprobeInterval()
+        {
+            return reprobeInterval;
+        }
+
+
+        public void setReprobeInterval(Duration aReprobeInterval)
+        {
+            reprobeInterval = notNegative("reprobe-interval", aReprobeInterval);
+        }
+
+
+        /**
+         * {@code probe-grace}: how long a session keeps reading what its last successful probe
+         * covered while the forge cannot answer a probe.
+         */
+        public Duration getProbeGrace()
+        {
+            return probeGrace;
+        }
+
+
+        public void setProbeGrace(Duration aProbeGrace)
+        {
+            probeGrace = notNegative("probe-grace", aProbeGrace);
+        }
+
+
+        /**
+         * {@code source-idle}: a commit's tree nobody read for this long is dropped from the memo
+         * (a pointer and an id; the next read makes it again).
+         */
+        public Duration getSourceIdle()
+        {
+            return sourceIdle;
+        }
+
+
+        public void setSourceIdle(Duration aSourceIdle)
+        {
+            sourceIdle = notNegative("source-idle", aSourceIdle);
+        }
+
+
+        /**
+         * {@code warn-packs}: the retention sweep warns when the store holds more pack files than
+         * this (one arrives per non-empty fetch and none is ever removed); 0 disables the warning.
+         */
+        public int getWarnPacks()
+        {
+            return warnPacks;
+        }
+
+
+        public void setWarnPacks(int aWarnPacks)
+        {
+            if (aWarnPacks < 0)
+            {
+                throw new IllegalArgumentException(
+                        "editor.shared-store.warn-packs must not be negative, not " + aWarnPacks);
+            }
+            warnPacks = aWarnPacks;
         }
     }
 

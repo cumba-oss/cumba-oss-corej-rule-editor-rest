@@ -15,6 +15,8 @@ import net.cumba.corej.editor.git.CommitInfo;
 import net.cumba.corej.editor.git.CorpusSource;
 import net.cumba.corej.editor.git.MergeOutcome;
 import net.cumba.corej.editor.git.PushOutcome;
+import net.cumba.corej.editor.git.RefKey;
+import net.cumba.corej.editor.git.TagInfo;
 import net.cumba.corej.editor.git.UnpushedInfo;
 import net.cumba.corej.editor.run.RunReport;
 import net.cumba.corej.editor.session.AccessMode;
@@ -62,8 +64,28 @@ public final class Dtos
 
     /** The authenticated session. */
     public record SessionInfo(long id, String login, String name, String email, AccessMode mode,
-            @Schema(description = "the repository's default branch; never writable") String defaultBranch)
+            @Schema(description = "the repository's default branch; never writable") String defaultBranch,
+            @Schema(description = "set while the server removed this user's workspace and the user has neither dismissed the notice nor written again") @Nullable WorkspaceNotice notice)
     {
+    }
+
+
+    /**
+     * The notice of a workspace the server removed (eviction for another author, or retention).
+     */
+    public record WorkspaceNotice(@Schema(
+            description = "the branch the workspace was on; the session continues there") String branch,
+            @Schema(description = "its commit then") String head,
+            @Schema(description = "when it was removed, ISO-8601") String at,
+            @Schema(description = "why, in words for the user") String reason,
+            @Schema(description = "branches whose commits were never on the forge and are lost") List<String> lostBranches,
+            @Schema(description = "uncommitted files that are lost") int lostUncommitted)
+    {
+
+        public WorkspaceNotice
+        {
+            lostBranches = List.copyOf(lostBranches);
+        }
     }
 
     // ---- info --------------------------------------------------------------------------
@@ -73,7 +95,19 @@ public final class Dtos
     public record ServiceInfo(String service, String version, String commit,
             RepositoryInfo repository,
             @Schema(description = "anonymous read access is served right now") boolean anonymousRead,
-            EngineInfo engine)
+            EngineInfo engine,
+            @Schema(description = "how long an unused author workspace is kept, as configured on this server") WorkspaceRetentionInfo workspaceRetention)
+    {
+    }
+
+
+    /**
+     * The two retentions of author workspaces, in words for the user ("1 day", "7 days", "36
+     * hours"); empty: that kind of workspace is never deleted.
+     */
+    public record WorkspaceRetentionInfo(@Schema(
+            description = "a workspace with nothing uncommitted and nothing unpushed is deleted after this long without use; empty: never") String clean,
+            @Schema(description = "a workspace with unsaved (uncommitted or unpushed) work is deleted after this long without use, and that work is lost; empty: never") String withWork)
     {
     }
 
@@ -117,11 +151,20 @@ public final class Dtos
     // ---- workspace state ----------------------------------------------------------------
 
 
-    /** {@code GET /api/status}: the dirty states the server knows (unsaved is the browser's). */
-    public record Status(String branch, String head, String defaultBranch, boolean readOnly,
+    /**
+     * {@code GET /api/status}: what the session looks at and the dirty states the server knows
+     * (unsaved is the browser's). A session without a workspace of its own — every read-only one,
+     * and an editor before their first write — looks at a branch or tag of the shared store:
+     * nothing uncommitted, nothing unpushed.
+     */
+    public record Status(
+            @Schema(description = "the branch, or the tag, the session looks at") String branch,
+            String head, String defaultBranch, boolean readOnly,
             @Schema(description = "saved, uncommitted changes under the editable trees") List<ChangedFile> uncommitted,
             @Schema(description = "changes outside the editable trees (never staged)") List<ChangedFile> ignored,
-            UnpushedInfo unpushed)
+            UnpushedInfo unpushed,
+            @Schema(description = "whether 'branch' names a branch or a tag; a tag is reviewable, never writable (409 TAG_VIEW)") RefKey.Kind refKind,
+            @Schema(description = "the answer comes from the session's own workspace; false: the session reads the shared store (every read-only session, a tag in view, an editor before the first write, which makes the workspace)") boolean workspace)
     {
 
         public Status
@@ -132,14 +175,17 @@ public final class Dtos
     }
 
 
-    /** {@code GET /api/branches}. */
-    public record Branches(String current, String defaultBranch, String head,
-            List<BranchInfo> branches)
+    /** {@code GET /api/branches}: the branches and the tags a session can look at. */
+    public record Branches(
+            @Schema(description = "the branch, or the tag, the session looks at") String current,
+            String defaultBranch, String head, List<BranchInfo> branches,
+            @Schema(description = "the repository's tags, each at the commit it peels to") List<TagInfo> tags)
     {
 
         public Branches
         {
             branches = List.copyOf(branches);
+            tags = List.copyOf(tags);
         }
     }
 
@@ -156,9 +202,17 @@ public final class Dtos
     }
 
 
-    /** {@code POST /api/branches/switch}. */
-    public record SwitchBranch(String name, String branch, String head)
+    /** {@code POST /api/branches/switch}: to a branch, or to a tag for review. */
+    public record SwitchBranch(String name, @Schema(
+            description = "BRANCH (the default when absent) or TAG") RefKey.@Nullable Kind kind,
+            String branch, String head)
     {
+
+        /** The ref the request names; a request without a kind names a branch. */
+        public RefKey target()
+        {
+            return new RefKey(kind == null ? RefKey.Kind.BRANCH : kind, name);
+        }
     }
 
 
