@@ -201,6 +201,18 @@ public final class Errors
 
 
     /**
+     * 409 — a new rule's id that the view already has (a check file, a docs sidecar or a scenario
+     * directory) or that the client holds open in an unsaved tab
+     * (PLAN-feature-rule-editor-add-rule-action 3.2).
+     */
+    public static EditorException ruleExists(String aId, String aWhere)
+    {
+        return new EditorException(HttpStatus.CONFLICT, "RULE_EXISTS",
+                "A rule " + aId + " exists: " + aWhere + ".", Map.of("id", aId));
+    }
+
+
+    /**
      * 503 — a fetch into the shared store did not end within
      * {@code editor.limits.workspace-lock-wait}: the request waited for it instead of fetching a
      * second time, and gave up. The same code as a busy workspace, since the remedy is the same.

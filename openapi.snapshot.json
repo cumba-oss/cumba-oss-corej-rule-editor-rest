@@ -1141,6 +1141,38 @@
         },
         "type" : "object"
       },
+      "RuleTemplate" : {
+        "properties" : {
+          "checkPath" : {
+            "type" : "string"
+          },
+          "checkText" : {
+            "type" : "string"
+          },
+          "docsPath" : {
+            "type" : "string"
+          },
+          "docsText" : {
+            "type" : "string"
+          },
+          "family" : {
+            "description" : "the family directory the rule goes into",
+            "type" : "string"
+          },
+          "scenarioDir" : {
+            "description" : "the scenario suite directory of the rule",
+            "type" : "string"
+          },
+          "warnings" : {
+            "description" : "warnings that do not refuse the id: it is named elsewhere in the corpus",
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
       "Run" : {
         "properties" : {
           "content" : {
@@ -1521,6 +1553,26 @@
           "workspace" : {
             "description" : "the answer comes from the session's own workspace; false: the session reads the shared store (every read-only session, a tag in view, an editor before the first write, which makes the workspace)",
             "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "StripRequest" : {
+        "properties" : {
+          "text" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Stripped" : {
+        "properties" : {
+          "removed" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "text" : {
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -2653,6 +2705,72 @@
         "summary" : "The dirty states the server tracks: uncommitted files and unpushed commits",
         "tags" : [ "repository" ]
       }
+    },
+    "/api/templates/rule" : {
+      "get" : {
+        "operationId" : "rule",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "openIds",
+          "required" : false,
+          "schema" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RuleTemplate"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "summary" : "A new rule's check and docs from the general template, for a typed id",
+        "tags" : [ "templates" ]
+      }
+    },
+    "/api/templates/strip" : {
+      "post" : {
+        "operationId" : "strip",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/StripRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Stripped"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "summary" : "Remove the fields a rule file still leaves empty",
+        "tags" : [ "templates" ]
+      }
     }
   },
   "servers" : [ {
@@ -2662,6 +2780,9 @@
   "tags" : [ {
     "description" : "Read and write files under rules-src and the scenario tree",
     "name" : "files"
+  }, {
+    "description" : "The new-rule template and the strip of empty fields",
+    "name" : "templates"
   }, {
     "description" : "Service metadata",
     "name" : "info"

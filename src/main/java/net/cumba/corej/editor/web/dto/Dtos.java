@@ -484,4 +484,36 @@ public final class Dtos
             @Nullable String preferredTerm, @Nullable String definition)
     {
     }
+
+    // ---- templates (PLAN-feature-rule-editor-add-rule-action) -----------------------------
+
+
+    /**
+     * {@code GET /api/templates/rule}: a new rule's files from the general template, where they go,
+     * and what the id check found worth a warning.
+     */
+    public record RuleTemplate(
+            @Schema(description = "the family directory the rule goes into") String family,
+            String checkPath, String checkText, String docsPath, String docsText,
+            @Schema(description = "the scenario suite directory of the rule") String scenarioDir,
+            @Schema(description = "warnings that do not refuse the id: it is named elsewhere in the corpus") List<String> warnings)
+    {
+
+        public RuleTemplate
+        {
+            warnings = List.copyOf(warnings);
+        }
+    }
+
+
+    /** {@code POST /api/templates/strip}: a rule file's text. */
+    public record StripRequest(@Nullable String text)
+    {
+    }
+
+
+    /** The text without its empty fields, and how many it lost. */
+    public record Stripped(String text, int removed)
+    {
+    }
 }
