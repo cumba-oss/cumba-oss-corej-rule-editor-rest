@@ -64,12 +64,12 @@
 
         <!--
             Minimum line coverage enforced by the jacoco-maven-plugin check
-            execution (see <pluginManagement> below). The policy for this leaf is
-            the plan's floor (PLAN-rule-editor phase 1). Never pass
+            execution (see <pluginManagement> below). The floor follows the floor
+            rule (see the Pitest thresholds comment below). Never pass
             -Djacoco.line.coverage on the command line: read the measured value
             from target/site/jacoco/index.html instead.
         -->
-        <jacoco.line.coverage>0.93</jacoco.line.coverage>
+        <jacoco.line.coverage>0.86</jacoco.line.coverage>
 
         <!-- failOnWarning is bound to a property so a CLI -D can flip it during lint sweeps -->
         <maven.compiler.failOnWarning>true</maven.compiler.failOnWarning>
@@ -236,14 +236,23 @@
             the `pitest-fail-on-error` profile (-Dpitest.failOnError=true) copies
             the target onto it. Do not pass -Dpitest.mutation.threshold on the
             command line.
+
+            Floors (build-gates.md, "The floor rule", owner 2026-11-17): each of the four floors
+            (the three pitest.*.target below and jacoco.line.coverage above) is
+            min(90, measured - 10 points, truncated), the JaCoCo line floor as a ratio. Pitest
+            mutation is measured on the KILLED-only rate (pitest scores TIMED_OUT and RUN_ERROR as
+            kills), test strength and line coverage from the repo's final cold Pitest run, JaCoCo
+            from a full gate run. A re-measurement moves a floor both ways; the goal stays every
+            mutant KILLED, the floor is CI's safety net. An OSS twin pair carries equal floors, the
+            lower proposal of the two. Measured figures live in the gate evidence, never in this pom.
         -->
         <pitest.mutation.threshold>0</pitest.mutation.threshold>
         <pitest.coverage.threshold>0</pitest.coverage.threshold>
         <pitest.test.strength.threshold>0</pitest.test.strength.threshold>
 
-        <pitest.mutation.target>93</pitest.mutation.target>
-        <pitest.coverage.target>92</pitest.coverage.target>
-        <pitest.test.strength.target>95</pitest.test.strength.target>
+        <pitest.mutation.target>86</pitest.mutation.target>
+        <pitest.coverage.target>85</pitest.coverage.target>
+        <pitest.test.strength.target>87</pitest.test.strength.target>
 
         <pitest.failOnError>false</pitest.failOnError>
 
