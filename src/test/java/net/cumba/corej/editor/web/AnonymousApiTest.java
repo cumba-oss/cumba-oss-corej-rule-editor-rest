@@ -99,6 +99,9 @@ class AnonymousApiTest
         assertEquals(403, w.getResponse().getStatus(), "no CSRF token: refused before anything");
         mvc.perform(get("/api/status")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/branches")).andExpect(status().isUnauthorized());
+        // the new-rule template reads the view but needs edit mode: an anonymous viewer has none
+        mvc.perform(get("/api/templates/rule").param("id", "COREJ-SDTM-0103"))
+                .andExpect(status().isUnauthorized());
 
         // the repository turns private: the next refresh switches anonymous read off
         forge.setAnonymouslyReadable(false);
