@@ -73,12 +73,18 @@ public class TemplateController
      */
     @GetMapping("/rule")
     @Operation(summary = "A new rule's check and docs from the general template, for a typed id")
-    public Dtos.RuleTemplate rule(@AuthenticationPrincipal SessionUser aUser,
+    public Dtos.RuleTemplate rule(@AuthenticationPrincipal @Nullable SessionUser aUser,
             @RequestParam("id") String aId,
             @RequestParam(value = "openIds", required = false) @Nullable List<String> aOpenIds,
             HttpServletRequest aRequest)
         throws IOException
     {
+        // the filter answers an anonymous call 401 first; should the path ever be served to one,
+        // it is still a 401, never a 500 from a null principal (RE7-P31, PACK P LOW batch)
+        if (aUser == null)
+        {
+            throw Errors.unauthenticated("no session");
+        }
         aUser.requireEditMode();
         RefKey ref = SessionView.of(aRequest).ref();
         if (ref.kind() == RefKey.Kind.TAG)
