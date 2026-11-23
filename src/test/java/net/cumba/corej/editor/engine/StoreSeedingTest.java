@@ -897,6 +897,46 @@ class StoreSeedingTest
 
 
     /**
+     * RV-P56T2 LOW-2: a stale errata register re-seeds the store anyway, and that re-seed replaces
+     * a newer build's reference lists with this build's, so the WARN must not say "not re-seeding
+     * them".
+     */
+    @Test
+    void aNewerBuildsReferenceListsUnderStaleErrataAreReplacedAndTheWarnSaysSo(@TempDir Path aDir)
+        throws Exception
+    {
+        Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        root.addAppender(appender);
+        try
+        {
+            Path file = aDir.resolve("newer-stale.zip");
+            TestStore.writeUnderErrata(file, "old", OLD_ERRATA);
+            net.cumba.cdisc.metadata.store.ReferenceListFixtures.replacePart(file,
+                    "{\"revision\":2,\"lists\":[]}".getBytes(StandardCharsets.UTF_8));
+            StoreSeeding.writeSidecar(file, new StoreSeeding.Sidecar("GITHUB_PKL", "v0.17.1",
+                    "2026-01-01T00:00:00Z", null));
+            FakeSource source = new FakeSource();
+            try (EngineStore store = new EngineStore(file))
+            {
+                await(new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), source)
+                        .start());
+            }
+            assertEquals(1, source.calls.get(), "the stale errata register re-seeds the store");
+            assertTrue(logged(appender, ch.qos.logback.classic.Level.WARN).contains("the metadata"
+                    + " store's reference lists were written by a newer build (revision 2); the"
+                    + " re-seed below replaces them with this build's once it is published"),
+                    () -> logged(appender, ch.qos.logback.classic.Level.WARN).toString());
+        }
+        finally
+        {
+            root.detachAppender(appender);
+        }
+    }
+
+
+    /**
      * R-N19 N19-M1: a re-seed for this build's register that fails (an unreachable source, no API
      * key) keeps the existing store serving and warns that it stays on the old register; a store
      * mounted by hand is left alone with the same warning. Never a failed start.

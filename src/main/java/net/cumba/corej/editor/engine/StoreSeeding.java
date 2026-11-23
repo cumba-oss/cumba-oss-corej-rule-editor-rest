@@ -468,6 +468,7 @@ public class StoreSeeding
                 target == null ? Optional.empty() : readSidecar(target), folder, part.state(),
                 folderFiles, errata, staleReferenceLists());
         LOG.info("metadata store seeding ({}, {}): {}", config.getType(), label(), plan.why());
+        warnIfNewerReferenceLists(plan.seed() && target != null);
         if (!plan.seed() || target == null)
         {
             lock.ifPresent(SeedLock::close);
@@ -558,8 +559,9 @@ public class StoreSeeding
      * PLAN-feature-store-iso3166-countries LOW-3 / CL-P56 MED-B: the reference-lists digest the
      * open store records when its lists are not this build's ({@code "none"} when it records none
      * or an older build dropped the part), else {@code null} — also without an open store, and for
-     * a part a NEWER build wrote, which is never re-seeded automatically (a WARN names its
-     * revision), so two builds sharing the store do not alternate.
+     * a part a NEWER build wrote, which never re-seeds the store on its own (a WARN names its
+     * revision, {@link #warnIfNewerReferenceLists}), so two builds sharing the store do not
+     * alternate.
      */
     private @Nullable String staleReferenceLists()
     {
@@ -570,8 +572,6 @@ public class StoreSeeding
         }
         if (StoreReferenceLists.writtenByNewerBuild(open))
         {
-            LOG.warn("the metadata store's reference lists were written by a newer build (revision"
-                    + " {}); not re-seeding them", open.referenceLists().revision());
             return null;
         }
         if (StoreReferenceLists.isCurrent(open))
@@ -579,6 +579,29 @@ public class StoreSeeding
             return null;
         }
         return Objects.requireNonNullElse(StoreReferenceLists.recordedDigest(open), NO_ERRATA);
+    }
+
+
+    /**
+     * CL-P56 MED-B / RV-P56T2 LOW-2: the WARN for a reference-lists part a NEWER build wrote. Such
+     * a part never re-seeds the store on its own; but a re-seed decided for another reason (a stale
+     * errata register, a changed source) replaces it with this build's lists, and then the WARN
+     * says so instead of "not re-seeding them".
+     */
+    private void warnIfNewerReferenceLists(boolean aReseeds)
+    {
+        int newer = store.store().filter(StoreReferenceLists::writtenByNewerBuild)
+                .map(s -> s.referenceLists().revision()).orElse(0);
+        if (newer > 0)
+        {
+            LOG.warn(
+                    "the metadata store's reference lists were written by a newer build (revision"
+                            + " {}); {}",
+                    newer, aReseeds
+                            ? "the re-seed below replaces them with this build's once it is"
+                                    + " published"
+                            : "not re-seeding them");
+        }
     }
 
 
