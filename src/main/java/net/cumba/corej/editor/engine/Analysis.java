@@ -128,19 +128,25 @@ public record Analysis(String coreId, boolean loaded, boolean parked, List<Diagn
 
     /**
      * The scope universe (O6): every dataset of the rule's standards judged against its
-     * {@code Scope}, and the variables of the admitted ones.
+     * {@code Scope}, and the variables of the admitted ones. A product whose {@code Standards} leg
+     * carries its own {@code Scope} is judged by that one — the rule's view in that version's
+     * package ({@code PLAN-bugfix-corej-rule-per-domain-copies} 3.11); {@code legs} names those
+     * legs, so a client can show each version's datasets.
      *
      * @param products
      *            the store product keys of the rule's {@code Standards}
      * @param missingProducts
      *            the keys the store does not hold
      * @param datasets
-     *            every judged dataset
+     *            every judged dataset, each with the product it was judged in
      * @param variables
      *            the variable catalogue of the in-scope datasets
+     * @param legs
+     *            the {@code Standards} entries carrying their own {@code Scope}, in authored order;
+     *            empty when every product is judged by the rule's {@code Scope}
      */
     public record Scope(List<String> products, List<String> missingProducts,
-            List<ScopeDataset> datasets, List<Variable> variables)
+            List<ScopeDataset> datasets, List<Variable> variables, List<LegScope> legs)
     {
 
         public Scope
@@ -149,6 +155,7 @@ public record Analysis(String coreId, boolean loaded, boolean parked, List<Diagn
             missingProducts = List.copyOf(missingProducts);
             datasets = List.copyOf(datasets);
             variables = List.copyOf(variables);
+            legs = List.copyOf(legs);
         }
 
 
@@ -157,8 +164,22 @@ public record Analysis(String coreId, boolean loaded, boolean parked, List<Diagn
          */
         public static Scope empty(List<String> aProducts)
         {
-            return new Scope(aProducts, List.of(), List.of(), List.of());
+            return new Scope(aProducts, List.of(), List.of(), List.of(), List.of());
         }
+    }
+
+
+    /**
+     * One {@code Standards} entry that carries its own {@code Scope}.
+     *
+     * @param path
+     *            the YAML path of that {@code Scope} ({@code /Standards/0/Standards/1/Scope})
+     * @param product
+     *            the store product key the leg's datasets are judged in
+     *            ({@code standards/sdtmig/3-2})
+     */
+    public record LegScope(String path, String product)
+    {
     }
 
 

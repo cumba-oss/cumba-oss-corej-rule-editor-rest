@@ -533,6 +533,21 @@ class CorpusAnalysisIndexTest
     }
 
 
+    /**
+     * P51 B0: a domain only a leg's own {@code Scope} names is still the rule's — searching the
+     * corpus by scope finds the rule by it ({@code PLAN-bugfix-corej-rule-per-domain-copies} 3.11).
+     */
+    @Test
+    void aLegScopesDomainsAreTheRulesToo() throws IOException
+    {
+        MapSource source = corpus().put(RemoteRepo.CHECK_B, RemoteRepo.CHECK_B_LEG_SCOPED_TEXT);
+        CorpusAnalysisIndex.RuleSummary b = index.of(view(source, "h-legs", Map.of())).rules()
+                .get(RemoteRepo.RULE_B);
+        assertEquals(Set.of("AE", "TS"), b.domains());
+        assertFalse(b.allDomains());
+    }
+
+
     @Test
     void theRegistersJoinTheCorpusIndex() throws IOException
     {

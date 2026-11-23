@@ -122,6 +122,42 @@ class RuleAnalyserTest
     }
 
 
+    /**
+     * P51 B0: a leg's own {@code Scope} decides its product's universe — the SDTMIG 3.4 package
+     * carries the rule scoped to TS, so AE is out there although the rule's {@code Scope} names it
+     * — and the analysis names the leg, its path and its product.
+     */
+    @Test
+    void aLegScopeJudgesItsOwnProductAndIsNamed() throws IOException
+    {
+        Analysis a = analyser.analyse(corpus(), RemoteRepo.CHECK_B,
+                RemoteRepo.CHECK_B_LEG_SCOPED_TEXT, null);
+        assertTrue(a.loaded());
+        assertEquals(List.of(),
+                a.diagnostics().stream().filter(d -> "ERROR".equals(d.severity())).toList());
+        assertEquals(List.of(TestStore.IG_KEY, "standards/sdtmig/3-3"), a.scope().products());
+        assertEquals(List.of("standards/sdtmig/3-3"), a.scope().missingProducts());
+        assertEquals(
+                List.of(new Analysis.LegScope("/Standards/0/Standards/0/Scope", TestStore.IG_KEY)),
+                a.scope().legs());
+        Map<String, Boolean> judged = a.scope().datasets().stream()
+                .filter(d -> TestStore.IG_KEY.equals(d.product()))
+                .collect(java.util.stream.Collectors.toMap(Analysis.ScopeDataset::name,
+                        Analysis.ScopeDataset::inScope));
+        assertEquals("true", String.valueOf(judged.get("TS")), judged.toString());
+        assertEquals("false", String.valueOf(judged.get("AE")),
+                "the 3.4 leg's Scope leaves AE out");
+        Map<String, Analysis.Variable> vars = a.scope().variables().stream()
+                .collect(java.util.stream.Collectors.toMap(Analysis.Variable::name, v -> v));
+        assertTrue(vars.containsKey("TSVAL"), vars.keySet().toString());
+        assertFalse(vars.containsKey("AETERM"), "AE is out of every judged product");
+        // the rule without the leg Scope: one Scope for every product, no leg named
+        Analysis plain = analyser.analyse(corpus(), RemoteRepo.CHECK_B, RemoteRepo.CHECK_B_TEXT,
+                null);
+        assertEquals(List.of(), plain.scope().legs());
+    }
+
+
     @Test
     void docsBufferOverridesTheSidecarAndItsErrorsPointIntoTheDocsDocument() throws IOException
     {

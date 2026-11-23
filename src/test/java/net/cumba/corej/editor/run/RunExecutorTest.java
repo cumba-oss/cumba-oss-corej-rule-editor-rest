@@ -118,6 +118,37 @@ class RunExecutorTest
     }
 
 
+    /**
+     * P51 B0: a rule whose legs carry their own {@code Scope} runs a scenario as the package the
+     * corpus selects for it carries the rule — the declared {@code #library} standard and version,
+     * else the canonical fallback ({@code sdtmig-3-4}) — exactly as the gate does
+     * ({@code ScenarioRuleSelector}). The SDTMIG 3.4 package scopes the rule to TS, so the AE
+     * scenario is out of its scope; the SDTMIG 3.3 package keeps the rule's AE.
+     */
+    @Test
+    void aLegScopedRuleRunsTheScenariosPackageView(@TempDir Path aRoot) throws IOException
+    {
+        String store = TestStore.file().toString();
+        String header = "#test CDISC-CG0270 expect=violation domain=AE\n";
+        assertTrue(RemoteRepo.SCENARIO_B_INVALID_TEXT.contains(header));
+        RunReport v33 = RunExecutor.execute(job(
+                aRoot, RemoteRepo.CHECK_B_LEG_SCOPED_TEXT, RemoteRepo.SCENARIO_B_INVALID_TEXT
+                        .replace(header, header + "#library standard=sdtmig version=3-3\n"),
+                store));
+        assertTrue(v33.scopeGate().inScope(), "the 3.3 package keeps AE: " + v33.detail());
+        assertEquals("PASS", v33.outcome(), v33.detail());
+        RunReport v34 = RunExecutor.execute(job(
+                aRoot, RemoteRepo.CHECK_B_LEG_SCOPED_TEXT, RemoteRepo.SCENARIO_B_INVALID_TEXT
+                        .replace(header, header + "#library standard=sdtmig version=3-4\n"),
+                store));
+        assertFalse(v34.scopeGate().inScope(), "the 3.4 package scopes the rule to TS");
+        RunReport undeclared = RunExecutor.execute(job(aRoot, RemoteRepo.CHECK_B_LEG_SCOPED_TEXT,
+                RemoteRepo.SCENARIO_B_INVALID_TEXT, store));
+        assertFalse(undeclared.scopeGate().inScope(),
+                "an undeclared scenario runs the canonical sdtmig-3-4 package");
+    }
+
+
     @Test
     void aViolationScenarioPassesWithFindingsReportAndExpectations(@TempDir Path aRoot)
         throws IOException

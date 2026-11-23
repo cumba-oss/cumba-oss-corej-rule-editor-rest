@@ -6,17 +6,22 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.corej.authoring.AssembledRule;
 import net.cumba.corej.authoring.AuthoredRuleAssembler;
+import net.cumba.corej.authoring.AuthoredRuleAssembler.StandardVersion;
 import net.cumba.corej.authoring.RuleDiagnostic;
 import net.cumba.corej.authoring.RuleInsight;
 import net.cumba.corej.authoring.RuleInsight.DerivedFields;
 import net.cumba.corej.authoring.RuleInsight.ScopeEntry;
 import net.cumba.corej.authoring.RuleInsight.ScopeUniverse;
+import net.cumba.corej.authoring.TigLegPackages;
 import net.cumba.corej.core.model.JoinType;
 import net.cumba.corej.core.model.OutputVariableListing;
 import net.cumba.corej.core.model.Rule;
@@ -56,6 +61,13 @@ import org.springframework.stereotype.Component;
  * minimal rule} scoped to exactly that dataset (a supplemental family: {@code SUPPQUAL}), over the
  * products of the rule's {@code Standards}. That rule depends on the name alone, so the variables
  * are cached per (products, store name, store generation).
+ * </p>
+ *
+ * <p>
+ * A {@code Standards} leg may carry its own {@code Scope} ({@code
+ * PLAN-bugfix-corej-rule-per-domain-copies} 3.11): that version's package carries the rule with it.
+ * The universe of such a rule is then judged <b>per product</b>, each by the {@link #scopeOnly}
+ * reading of its package's view, and the analysis names the legs ({@link Analysis.LegScope}).
  * </p>
  */
 @Component
@@ -129,7 +141,79 @@ public class RuleAnalyser
             // must not vanish with the expression (owner, 2026-10-08)
             scopeRule = scopeOnly(object, packageStandards);
         }
-        return toAnalysis(assembled, check, insight, scopeRule);
+        Map<String, @Nullable Rule> perProduct = check instanceof ObjectNode object
+                && AuthoredRuleAssembler.hasLegScope(object)
+                        ? productScopeRules(object, packageStandards)
+                        : null;
+        return toAnalysis(assembled, check, insight, scopeRule, perProduct);
+    }
+
+
+    /**
+     * Per store product of the check's {@code Standards}: the {@link #scopeOnly} reading of the
+     * package view naming it (its leg's own {@code Scope}, else the rule's), one load per distinct
+     * {@code Scope}; {@code null} where that reading does not load.
+     */
+    static Map<String, @Nullable Rule> productScopeRules(ObjectNode aCheck,
+            List<StandardRef> aPackageStandards)
+    {
+        Map<String, @Nullable Rule> out = new LinkedHashMap<>();
+        Map<JsonNode, @Nullable Rule> byScope = new HashMap<>();
+        for (StandardVersion sv : AuthoredRuleAssembler.standardsOf(aCheck))
+        {
+            String product = RuleInsight.productKeysOf(List.of(sv)).getFirst();
+            if (out.containsKey(product))
+            {
+                continue;
+            }
+            JsonNode scope = AuthoredRuleAssembler.scopeOf(aCheck, sv.name(), sv.version());
+            JsonNode key = scope == null ? JsonNodeFactory.instance.nullNode() : scope;
+            Rule rule;
+            if (byScope.containsKey(key))
+            {
+                rule = byScope.get(key);
+            }
+            else
+            {
+                rule = scopeOnly(aCheck, aPackageStandards, sv);
+                byScope.put(key, rule);
+            }
+            out.put(product, rule);
+        }
+        return out;
+    }
+
+
+    /** The {@code Standards} legs that carry their own {@code Scope}, with their products. */
+    static List<Analysis.LegScope> legScopes(@Nullable JsonNode aCheck)
+    {
+        List<Analysis.LegScope> out = new ArrayList<>();
+        if (aCheck == null)
+        {
+            return out;
+        }
+        JsonNode standards = aCheck.path("Standards");
+        for (int a = 0; a < standards.size(); a++)
+        {
+            JsonNode legs = standards.get(a).path("Standards");
+            for (int e = 0; e < legs.size(); e++)
+            {
+                JsonNode leg = legs.get(e);
+                String name = AuthoredRuleAssembler.textOrNull(leg.get("Name"));
+                String version = AuthoredRuleAssembler.textOrNull(leg.get("Version"));
+                String standard = name == null ? null
+                        : TigLegPackages.packageStandard(name,
+                                AuthoredRuleAssembler.textOrNull(leg.get("Substandard")));
+                if (leg.path("Scope").isObject() && standard != null && version != null)
+                {
+                    out.add(new Analysis.LegScope("/Standards/" + a + "/Standards/" + e + "/Scope",
+                            RuleInsight
+                                    .productKeysOf(List.of(new StandardVersion(standard, version)))
+                                    .getFirst()));
+                }
+            }
+        }
+        return out;
     }
 
     /**
@@ -153,6 +237,17 @@ public class RuleAnalyser
      */
     static @Nullable Rule scopeOnly(ObjectNode aCheck, List<StandardRef> aPackageStandards)
     {
+        return scopeOnly(aCheck, aPackageStandards, null);
+    }
+
+
+    /**
+     * {@link #scopeOnly(ObjectNode, List)} as the package {@code aPackage} carries the check (its
+     * leg's own {@code Scope}, else the rule's); {@code null} for the rule's own view.
+     */
+    static @Nullable Rule scopeOnly(ObjectNode aCheck, List<StandardRef> aPackageStandards,
+            @Nullable StandardVersion aPackage)
+    {
         ObjectNode minimal = aCheck.objectNode();
         for (String field : SCOPE_ONLY_FIELDS)
         {
@@ -168,7 +263,8 @@ public class RuleAnalyser
         minimal.putObject("Outcome").put("Message", "scope only");
         // JSON is YAML: the assembler reads the node's text as it reads the buffer; no docs —
         // the citations are not read by the scope
-        return AuthoredRuleAssembler.assemble(minimal.toString(), null, aPackageStandards).rule();
+        return AuthoredRuleAssembler.assemble(minimal.toString(), null, aPackageStandards, aPackage)
+                .rule();
     }
 
 
@@ -229,6 +325,20 @@ public class RuleAnalyser
     Analysis toAnalysis(AssembledRule aAssembled, @Nullable JsonNode aCheck,
             @Nullable Rule aInsight, @Nullable Rule aScopeRule)
     {
+        return toAnalysis(aAssembled, aCheck, aInsight, aScopeRule, null);
+    }
+
+
+    /**
+     * @param aProductScopeRules
+     *            for a check with a leg {@code Scope}: per product, the rule its universe is judged
+     *            by ({@link #productScopeRules}); {@code null} judges every product by
+     *            {@code aScopeRule}
+     */
+    Analysis toAnalysis(AssembledRule aAssembled, @Nullable JsonNode aCheck,
+            @Nullable Rule aInsight, @Nullable Rule aScopeRule,
+            @Nullable Map<String, @Nullable Rule> aProductScopeRules)
+    {
         // the generation BEFORE the store: a reopen in between files the new store's variables
         // under the old generation, which no later reader asks for — the reverse order could
         // file the old store's under the new one
@@ -258,7 +368,12 @@ public class RuleAnalyser
                 refs.add(new Analysis.VariableRef(r.name(), r.where(), r.quoted()));
             }
         }
-        if (aScopeRule != null && open != null && !products.isEmpty())
+        if (aProductScopeRules != null && open != null && !products.isEmpty())
+        {
+            scope = toScope(open, perProductUniverse(open, products, aProductScopeRules), products,
+                    legScopes(aCheck));
+        }
+        else if (aScopeRule != null && open != null && !products.isEmpty())
         {
             ScopeUniverse universe = RuleInsight.scopeUniverse(aScopeRule, open, products);
             scope = toScope(open, universe, products);
@@ -477,8 +592,41 @@ public class RuleAnalyser
     }
 
 
+    /**
+     * The universe judged product by product, each by its own rule (a product whose rule did not
+     * load contributes nothing), concatenated in product order.
+     */
+    static ScopeUniverse perProductUniverse(MetadataStore aStore, List<String> aProducts,
+            Map<String, @Nullable Rule> aRules)
+    {
+        List<ScopeEntry> entries = new ArrayList<>();
+        List<String> variables = new ArrayList<>();
+        List<String> missing = new ArrayList<>();
+        for (String product : aProducts)
+        {
+            Rule rule = aRules.get(product);
+            if (rule == null)
+            {
+                continue;
+            }
+            ScopeUniverse one = RuleInsight.scopeUniverse(rule, aStore, List.of(product));
+            entries.addAll(one.entries());
+            variables.addAll(one.variableNames());
+            missing.addAll(one.missingProducts());
+        }
+        return new ScopeUniverse(entries, variables, missing);
+    }
+
+
     static Analysis.Scope toScope(MetadataStore aStore, ScopeUniverse aUniverse,
             List<String> aProducts)
+    {
+        return toScope(aStore, aUniverse, aProducts, List.of());
+    }
+
+
+    static Analysis.Scope toScope(MetadataStore aStore, ScopeUniverse aUniverse,
+            List<String> aProducts, List<Analysis.LegScope> aLegs)
     {
         List<Analysis.ScopeDataset> datasets = new ArrayList<>();
         for (ScopeEntry e : aUniverse.entries())
@@ -487,7 +635,7 @@ public class RuleAnalyser
                     e.dataStructure(), e.inScope(), e.mismatch()));
         }
         return new Analysis.Scope(aProducts, aUniverse.missingProducts(), datasets,
-                VariableCatalogue.build(aStore, aUniverse));
+                VariableCatalogue.build(aStore, aUniverse), aLegs);
     }
 
 

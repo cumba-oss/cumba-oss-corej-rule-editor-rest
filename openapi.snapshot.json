@@ -907,6 +907,17 @@
         },
         "type" : "object"
       },
+      "LegScope" : {
+        "properties" : {
+          "path" : {
+            "type" : "string"
+          },
+          "product" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "LoginRequest" : {
         "properties" : {
           "login" : {
@@ -1344,6 +1355,12 @@
           "datasets" : {
             "items" : {
               "$ref" : "#/components/schemas/ScopeDataset"
+            },
+            "type" : "array"
+          },
+          "legs" : {
+            "items" : {
+              "$ref" : "#/components/schemas/LegScope"
             },
             "type" : "array"
           },

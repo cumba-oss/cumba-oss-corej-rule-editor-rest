@@ -631,11 +631,35 @@ public class CorpusAnalysisIndex
     }
 
 
-    /** The upper-cased {@code Scope.<axis>.Include} entries; true when one of them is ALL. */
+    /**
+     * The upper-cased {@code Scope.<axis>.Include} entries of the rule's {@code Scope} and of every
+     * leg's own {@code Scope} ({@code Standards[].Standards[].Scope}: one id, a {@code Scope} per
+     * version — a domain only one version reaches is still the rule's); true when one of them is
+     * ALL.
+     */
     private static boolean includes(JsonNode aCheck, String aAxis, Set<String> aOut)
     {
+        boolean all = scopeIncludes(aCheck.path("Scope"), aAxis, aOut);
+        for (JsonNode authority : aCheck.path("Standards"))
+        {
+            for (JsonNode leg : authority.path("Standards"))
+            {
+                JsonNode legScope = leg.path("Scope");
+                if (legScope.isObject())
+                {
+                    all = scopeIncludes(legScope, aAxis, aOut) || all;
+                }
+            }
+        }
+        return all;
+    }
+
+
+    /** One {@code Scope} node's {@code <axis>.Include} entries, as {@link #includes}. */
+    private static boolean scopeIncludes(JsonNode aScope, String aAxis, Set<String> aOut)
+    {
         boolean all = false;
-        JsonNode include = aCheck.path("Scope").path(aAxis).path("Include");
+        JsonNode include = aScope.path(aAxis).path("Include");
         if (include.isArray())
         {
             for (JsonNode n : include)

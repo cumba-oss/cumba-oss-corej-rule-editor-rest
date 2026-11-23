@@ -13,6 +13,7 @@ import net.cumba.corej.authoring.AssembledRule;
 import net.cumba.corej.authoring.AuthoredRuleAssembler;
 import net.cumba.corej.authoring.PackageStandardsMap;
 import net.cumba.corej.authoring.RuleDiagnostic;
+import net.cumba.corej.core.RulePackageManifest;
 import net.cumba.corej.core.exec.RuleExecutionResult;
 import net.cumba.corej.core.exec.Violation;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
@@ -23,6 +24,7 @@ import net.cumba.corej.core.report.json.JsonReportWriter;
 import net.cumba.corej.editor.engine.Analysis;
 import net.cumba.corej.editor.engine.CdtService;
 import net.cumba.corej.editor.engine.EngineStore;
+import net.cumba.corej.editor.engine.RuleAnalyser;
 import net.cumba.corej.ruletest.cdt.ruletest.CompanionProducts;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestCdt;
 import net.cumba.corej.ruletest.cdt.ruletest.RuleTestScenario;
@@ -30,6 +32,7 @@ import net.cumba.corej.ruletest.cdt.ruletest.RuleTestScenario.Verdict;
 import net.cumba.corej.ruletest.cdt.ruletest.RunEnvironment;
 import net.cumba.corej.ruletest.cdt.ruletest.RunEnvironment.StoreAvailability;
 import net.cumba.corej.ruletest.cdt.ruletest.ScenarioReports;
+import net.cumba.corej.ruletest.cdt.ruletest.ScenarioRuleSelector;
 import net.cumba.corej.ruletest.cdt.ruletest.ScenarioRunner;
 import net.cumba.corej.ruletest.cdt.ruletest.ScenarioRunner.ScenarioRunResult;
 import net.cumba.corej.ruletest.cdt.ruletest.SidecarResolver;
@@ -46,6 +49,13 @@ import org.jspecify.annotations.Nullable;
  * {@code JsonReportWriter}); the proposed expectations come from
  * {@code ViolationLocationCheck.toExpectations}, rendered by {@code RuleTestCdt}'s own writer, with
  * the {@code #test} line's {@code expect=} the proposal implies (REST review #2).
+ *
+ * <p>
+ * A rule whose {@code Standards} legs carry their own {@code Scope} runs as the package the corpus
+ * selects for the scenario carries it ({@code ScenarioRuleSelector.packageKey}: the declared
+ * {@code #library} standard and version, else the canonical fallback) — the gate runs a scenario
+ * against that package's view ({@code PLAN-bugfix-corej-rule-per-domain-copies} 3.11).
+ * </p>
  *
  * <p>
  * Runs in the worker JVM ({@link RunWorker}); in-process only from tests. Never throws for what the
@@ -127,6 +137,23 @@ public final class RunExecutor
                     "inline");
         }
         RuleTestScenario scenario = parseQuietly(aJob.cdtText(), sidecars, scenarioFile);
+        AuthoredRuleAssembler.StandardVersion view = scenario == null ? null
+                : scenarioPackage(RuleAnalyser.readCheck(aJob.checkYaml()), scenario);
+        if (view != null)
+        {
+            // the rule's own view loaded cleanly, every leg Scope included (assemble loads each),
+            // so the package view of the same check loads too
+            AssembledRule packaged = AuthoredRuleAssembler.assemble(aJob.checkYaml(),
+                    aJob.docYaml(), standards, view);
+            if (packaged.rule() == null || packaged.hasErrors())
+            {
+                return RunReport.stopped("FAIL", RULE_ERRORS,
+                        "the rule's " + view.name() + " " + view.version()
+                                + " package view does not load — see the Problems tab",
+                        diagnostics, millis(t0), "inline");
+            }
+            rule = packaged.rule();
+        }
         String uncovered = scenario == null ? null : PackageCoverage.refusal(aJob, rule, scenario);
         if (uncovered != null)
         {
@@ -145,6 +172,33 @@ public final class RunExecutor
                 null);
         return toReport(rule, scenario, aJob.cdtText(), result, aJob.engineVersion(), diagnostics,
                 millis(t0));
+    }
+
+
+    /**
+     * The package whose view the scenario runs, or {@code null} for the rule's own view: only a
+     * check with a leg {@code Scope} has views that differ, and only a package the check names has
+     * one — the corpus's selection ({@link ScenarioRuleSelector#packageKey} over the check's
+     * {@link PackageCoverage#packageKeys}), mapped back to its {@code (Name, Version)}.
+     */
+    static AuthoredRuleAssembler.@Nullable StandardVersion scenarioPackage(
+            com.fasterxml.jackson.databind.@Nullable JsonNode aCheck, RuleTestScenario aScenario)
+    {
+        if (aCheck == null || !AuthoredRuleAssembler.hasLegScope(aCheck))
+        {
+            return null;
+        }
+        String key = ScenarioRuleSelector.packageKey(aScenario,
+                PackageCoverage.packageKeys(aCheck));
+        for (AuthoredRuleAssembler.StandardVersion sv : AuthoredRuleAssembler.standardsOf(aCheck))
+        {
+            if ((RulePackageManifest.enc(sv.name()) + "-" + RulePackageManifest.enc(sv.version()))
+                    .equals(key))
+            {
+                return sv;
+            }
+        }
+        return null;
     }
 
 

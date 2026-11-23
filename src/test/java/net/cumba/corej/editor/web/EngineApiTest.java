@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -81,6 +82,9 @@ class EngineApiTest
 
     @Autowired
     private MockMvc mvc;
+
+    @Autowired
+    private FakeForge forge;
 
     @Autowired
     private EngineController engine;
@@ -157,6 +161,64 @@ class EngineApiTest
                 code(mvc.perform(json(post("/api/analyse"), none, csrf(mvc, none),
                         "{\"path\":\"" + RemoteRepo.CHECK_B + "\",\"content\":\"x\"}"))
                         .andExpect(status().isUnauthorized()).andReturn()));
+    }
+
+
+    /**
+     * P51 B0 ({@code PLAN-bugfix-corej-rule-per-domain-copies} 3.11): a check whose leg carries its
+     * own {@code Scope} is saved and read back byte-equal, and its analysis judges each version by
+     * its own package's {@code Scope} and names the leg. A user of its own, on a branch of its own:
+     * the class's other tests keep their workspace.
+     */
+    @Test
+    void aLegScopedCheckRoundTripsByteEqualAndIsJudgedPerVersion() throws Exception
+    {
+        ApiTestSupport.Account account = ApiTestSupport.account(forge, true, true);
+        MockHttpSession s = login(mvc, account);
+        String csrf = csrf(mvc, s);
+        String head = body(mvc.perform(get("/api/status").session(s)).andReturn()).path("head")
+                .asString();
+        head = body(mvc
+                .perform(json(post("/api/branches"), s, csrf,
+                        "{\"name\":\"leg-scope\",\"branch\":\"main\",\"head\":\"" + head + "\"}"))
+                .andExpect(status().isOk()).andReturn()).path("head").asString();
+        JsonNode file = body(
+                mvc.perform(get("/api/files/content").param("path", RemoteRepo.CHECK_B).session(s))
+                        .andExpect(status().isOk()).andReturn());
+        String text = RemoteRepo.CHECK_B_LEG_SCOPED_TEXT;
+        mvc.perform(json(put("/api/files/content"), s, csrf,
+                "{\"path\":" + quote(RemoteRepo.CHECK_B) + ",\"content\":" + quote(text)
+                        + ",\"branch\":\"leg-scope\",\"head\":\"" + head + "\",\"blob\":\""
+                        + file.path("blob").asString() + "\"}"))
+                .andExpect(status().isOk());
+        String read = body(
+                mvc.perform(get("/api/files/content").param("path", RemoteRepo.CHECK_B).session(s))
+                        .andExpect(status().isOk()).andReturn()).path("content").asString();
+        assertEquals(text, read, "the leg Scope round-trips byte-equal");
+
+        JsonNode a = body(mvc
+                .perform(
+                        json(post("/api/analyse"), s, csrf,
+                                "{\"path\":\"" + RemoteRepo.CHECK_B + "\",\"content\":"
+                                        + quote(read) + "}"))
+                .andExpect(status().isOk()).andReturn()).path("analysis");
+        assertTrue(a.path("loaded").asBoolean(), a.path("diagnostics").toString());
+        JsonNode legs = a.path("scope").path("legs");
+        assertEquals(1, legs.size(), legs.toString());
+        assertEquals("/Standards/0/Standards/0/Scope", legs.get(0).path("path").asString());
+        assertEquals(TestStore.IG_KEY, legs.get(0).path("product").asString());
+        boolean tsIn = false;
+        boolean aeIn = true;
+        for (JsonNode d : a.path("scope").path("datasets"))
+        {
+            if (TestStore.IG_KEY.equals(d.path("product").asString()))
+            {
+                tsIn |= "TS".equals(d.path("name").asString()) && d.path("inScope").asBoolean();
+                aeIn &= !"AE".equals(d.path("name").asString()) || d.path("inScope").asBoolean();
+            }
+        }
+        assertTrue(tsIn, "TS is in the 3.4 package's scope");
+        assertFalse(aeIn, "AE is out of the 3.4 package's scope");
     }
 
 
