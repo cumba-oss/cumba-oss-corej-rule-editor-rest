@@ -85,6 +85,42 @@ public final class RemoteRepo implements AutoCloseable
                   Version: "2.0"
             """;
 
+    /**
+     * {@link #CHECK_B_TEXT} with a leg {@code Scope} (P51 B0, {@code
+     * PLAN-bugfix-corej-rule-per-domain-copies} 3.11): the SDTMIG 3.4 package carries the rule
+     * scoped to TS only, the SDTMIG 3.3 package (absent from the fixture store) the rule's own AE.
+     */
+    public static final String CHECK_B_LEG_SCOPED_TEXT = """
+            Core:
+              Id: "CDISC-CG0270"
+              Status: "Published"
+            Description: "AETERM must be present when AEDECOD is populated."
+            Scope:
+              Domains:
+                Include:
+                - "AE"
+            Check:
+              expression: >-
+                AEDECOD != "" and AETERM == ""
+            Standards:
+            - Organization: "CDISC"
+              Standards:
+              - Name: "SDTMIG"
+                Version: "3.4"
+                Scope:
+                  Domains:
+                    Include:
+                    - "TS"
+                References:
+                - Origin: "SDTM and SDTMIG Conformance Rules"
+                  Rule_Identifier:
+                    Id: "CG0270"
+                    Version: "1"
+                  Version: "2.0"
+              - Name: "SDTMIG"
+                Version: "3.3"
+            """;
+
     public static final String SCENARIO_B_INVALID_TEXT = """
             #!RuleTest
             #test CDISC-CG0270 expect=violation domain=AE
