@@ -357,7 +357,10 @@ public final class RunExecutor
      * The proposal carries the rewritten {@code #test} line, so the confirm diff shows the verdict
      * change too, and {@code POST /api/cdt/expectations} with the same {@code expect} writes a text
      * the parser accepts (the old proposal kept {@code expect=noViolation} beside
-     * {@code #expectViolationAt} lines, a buffer the parser refuses).
+     * {@code #expectViolationAt} lines, a buffer the parser refuses). A {@code SEQ} pin names the
+     * column the run read the finding's sequence from ({@code EvalOutcome.sequenceColumn()}:
+     * {@code QSSEQ} on a split {@code QSCG}, {@code MHSEQ} on {@code APMH};
+     * {@code PLAN-bugfix-split-member-row-identity} SRI-D12).
      */
     static RunReport.@Nullable Expectations expectations(Rule aRule, RuleTestScenario aScenario,
             String aCdtText, ScenarioRunner.EvalOutcome aEval)
@@ -368,8 +371,10 @@ public final class RunExecutor
             {
                 boolean valueBased = aRule.getEvaluationDomain() == null
                         || aRule.getEvaluationDomain().rowCursor();
+                // the SEQ pin names the column the run read (EvalOutcome.sequenceColumn: QSSEQ on
+                // a split QSCG, MHSEQ on APMH), never <file name>SEQ
                 Expectations e = ViolationLocationCheck.toExpectations(aEval.violations(),
-                        aEval.totalCount(), aEval.truncated(), valueBased, aScenario.getDomain());
+                        aEval.totalCount(), aEval.truncated(), valueBased, aEval.sequenceColumn());
                 RuleTestScenario tmp = aScenario.toBuilder().expect(Verdict.VIOLATION)
                         .expectErrorMessage(null).expectAbort(null).expectViolationCount(e.count())
                         .clearExpectedViolations().expectedViolations(e.ats()).build();
