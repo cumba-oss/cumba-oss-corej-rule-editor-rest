@@ -27,6 +27,7 @@ import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.StoredCodetables;
 import net.cumba.cdisc.metadata.store.seed.StoreErrata;
+import net.cumba.cdisc.metadata.store.seed.StoreReferenceLists;
 import net.cumba.cdisc.metadata.store.seed.StoreSupplements;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.cdisc.metadata.store.standards.StoreCatalogue;
@@ -465,7 +466,7 @@ public class StoreSeeding
         staleErrata = StoreErrata.shippedDigest().equals(errata) ? null : errata;
         Plan plan = decide(config.getType(), config.getPklTag(), target, condition,
                 target == null ? Optional.empty() : readSidecar(target), folder, part.state(),
-                folderFiles, errata);
+                folderFiles, errata, staleReferenceLists());
         LOG.info("metadata store seeding ({}, {}): {}", config.getType(), label(), plan.why());
         if (!plan.seed() || target == null)
         {
@@ -550,6 +551,34 @@ public class StoreSeeding
         return store.store()
                 .map(s -> Objects.requireNonNullElse(StoreErrata.recordedDigest(s), NO_ERRATA))
                 .orElseGet(StoreErrata::shippedDigest);
+    }
+
+
+    /**
+     * PLAN-feature-store-iso3166-countries LOW-3 / CL-P56 MED-B: the reference-lists digest the
+     * open store records when its lists are not this build's ({@code "none"} when it records none
+     * or an older build dropped the part), else {@code null} — also without an open store, and for
+     * a part a NEWER build wrote, which is never re-seeded automatically (a WARN names its
+     * revision), so two builds sharing the store do not alternate.
+     */
+    private @Nullable String staleReferenceLists()
+    {
+        MetadataStore open = store.store().orElse(null);
+        if (open == null)
+        {
+            return null;
+        }
+        if (StoreReferenceLists.writtenByNewerBuild(open))
+        {
+            LOG.warn("the metadata store's reference lists were written by a newer build (revision"
+                    + " {}); not re-seeding them", open.referenceLists().revision());
+            return null;
+        }
+        if (StoreReferenceLists.isCurrent(open))
+        {
+            return null;
+        }
+        return Objects.requireNonNullElse(StoreReferenceLists.recordedDigest(open), NO_ERRATA);
     }
 
 
@@ -650,6 +679,26 @@ public class StoreSeeding
             @Nullable Path aCodetablesDir, CodetableState aCodetables, FolderFiles aFolderFiles,
             String aStoreErrata)
     {
+        return decide(aType, aTag, aTarget, aCondition, aSidecar, aCodetablesDir, aCodetables,
+                aFolderFiles, aStoreErrata, null);
+    }
+
+
+    /**
+     * The start-up decision with the open store's reference lists too
+     * (PLAN-feature-store-iso3166-countries LOW-3): a store seeded from the configured source whose
+     * reference lists are not this build's is re-seeded, as for the errata register.
+     *
+     * @param aStaleReferenceLists
+     *            the reference-lists digest the open store records when it is not this build's
+     *            ({@code "none"} for none), {@code null} when current, from a newer build (never
+     *            re-seeded, CL-P56 MED-B) or not read
+     */
+    static Plan decide(SeedType aType, @Nullable String aTag, @Nullable Path aTarget,
+            EngineStore.Condition aCondition, Optional<Sidecar> aSidecar,
+            @Nullable Path aCodetablesDir, CodetableState aCodetables, FolderFiles aFolderFiles,
+            String aStoreErrata, @Nullable String aStaleReferenceLists)
+    {
         if (aType == SeedType.NONE)
         {
             return Plan.skip("seeding is off (NONE)");
@@ -668,7 +717,7 @@ public class StoreSeeding
                 + " or delete it to have it seeded)");
         case OPEN -> aSidecar
                 .map(s -> decideOpen(s, aType, aTag, aCodetablesDir, aCodetables, aFolderFiles,
-                        aStoreErrata))
+                        aStoreErrata, aStaleReferenceLists))
                 .orElseGet(() -> Plan
                         .skip("the store has no seed record (mounted by hand); left alone"));
         case NOT_CONFIGURED, SEEDING, SEED_FAILED -> Plan
@@ -679,7 +728,7 @@ public class StoreSeeding
 
     private static Plan decideOpen(Sidecar aSidecar, SeedType aType, @Nullable String aTag,
             @Nullable Path aCodetablesDir, CodetableState aCodetables, FolderFiles aFolderFiles,
-            String aStoreErrata)
+            String aStoreErrata, @Nullable String aStaleReferenceLists)
     {
         if (aSidecar.isPending())
         {
@@ -718,6 +767,12 @@ public class StoreSeeding
             return Plan.seed("the store was corrected under errata register " + aStoreErrata
                     + ", this build's is " + StoreErrata.shippedDigest()
                     + ": re-seeded so the build's corrections apply");
+        }
+        if (aStaleReferenceLists != null)
+        {
+            return Plan.seed("the store holds reference lists " + aStaleReferenceLists
+                    + ", this build's are " + StoreReferenceLists.shippedDigest()
+                    + ": re-seeded so the build's reference lists apply");
         }
         return Plan.skip("the store was seeded from the configured source");
     }

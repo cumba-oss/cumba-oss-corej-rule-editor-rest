@@ -38,6 +38,7 @@ import net.cumba.cdisc.metadata.store.pickle.LocalPickleSource;
 import net.cumba.cdisc.metadata.store.seed.PickleStoreSeeder;
 import net.cumba.cdisc.metadata.store.seed.SeedFixtures;
 import net.cumba.cdisc.metadata.store.seed.StoreErrata;
+import net.cumba.cdisc.metadata.store.seed.StoreReferenceLists;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedOptions;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.config.EditorProperties.SeedType;
@@ -787,6 +788,106 @@ class StoreSeedingTest
                 }
                 assertEquals(1, source.calls.get());
             }
+        }
+        finally
+        {
+            root.detachAppender(appender);
+        }
+    }
+
+
+    /**
+     * PLAN-feature-store-iso3166-countries LOW-3: a store this instance seeded from the configured
+     * source, under this build's errata register, whose reference lists are not this build's — or
+     * which has none — is re-seeded at start-up (one INFO line names both digests); the next start
+     * leaves it alone.
+     */
+    @Test
+    void aStoreWithOtherReferenceListsIsReseededOnce(@TempDir Path aDir) throws Exception
+    {
+        Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        root.addAppender(appender);
+        String other = "sha256:" + "0".repeat(64);
+        try
+        {
+            for (String recorded : java.util.Arrays.asList(other, null))
+            {
+                Path file = aDir.resolve(recorded == null ? "none.zip" : "other.zip");
+                TestStore.writeUnderReferenceLists(file, "old",
+                        recorded == null
+                                ? net.cumba.cdisc.metadata.store.StoredReferenceLists.notSeeded()
+                                : TestStore.CURRENT_LISTS,
+                        recorded == null ? null
+                                : new net.cumba.cdisc.metadata.store.StoreProvenance(
+                                        StoreReferenceLists.PROVENANCE_SOURCE,
+                                        recorded + " lists:ISO3166-1-ALPHA3@test-1", ""));
+                StoreSeeding.writeSidecar(file, new StoreSeeding.Sidecar("GITHUB_PKL", "v0.17.1",
+                        "2026-01-01T00:00:00Z", null));
+                FakeSource source = new FakeSource();
+                try (EngineStore store = new EngineStore(file))
+                {
+                    await(new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), source)
+                            .start());
+                    assertEquals("seeded GITHUB_PKL v0.17.1", provenance(store));
+                }
+                String named = recorded == null ? "none" : recorded;
+                assertTrue(logged(appender, ch.qos.logback.classic.Level.INFO).stream()
+                        .anyMatch(m -> m.contains("the store holds reference lists " + named
+                                + ", this build's are " + StoreReferenceLists.shippedDigest()
+                                + ": re-seeded so the build's reference lists apply")),
+                        () -> logged(appender, ch.qos.logback.classic.Level.INFO).toString());
+                try (EngineStore store = new EngineStore(file))
+                {
+                    assertTrue(
+                            new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), source)
+                                    .start().isEmpty(),
+                            "re-seeded once, never in a loop");
+                }
+                assertEquals(1, source.calls.get());
+            }
+        }
+        finally
+        {
+            root.detachAppender(appender);
+        }
+    }
+
+
+    /**
+     * CL-P56 MED-B: a store whose reference-lists part a NEWER build wrote is never re-seeded by
+     * this older editor (two builds sharing it would alternate); a WARN names the revision.
+     */
+    @Test
+    void aNewerBuildsReferenceListsAreNotReseeded(@TempDir Path aDir) throws Exception
+    {
+        Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        root.addAppender(appender);
+        try
+        {
+            Path file = aDir.resolve("newer.zip");
+            TestStore.write(file, "old");
+            net.cumba.cdisc.metadata.store.ReferenceListFixtures.replacePart(file,
+                    "{\"revision\":2,\"lists\":[]}".getBytes(StandardCharsets.UTF_8));
+            StoreSeeding.writeSidecar(file, new StoreSeeding.Sidecar("GITHUB_PKL", "v0.17.1",
+                    "2026-01-01T00:00:00Z", null));
+            byte[] before = Files.readAllBytes(file);
+            FakeSource source = new FakeSource();
+            try (EngineStore store = new EngineStore(file))
+            {
+                assertTrue(new StoreSeeding(store, props(SeedType.GITHUB_PKL, "v0.17.1"), source)
+                        .start().isEmpty(), "not re-seeded");
+            }
+            assertEquals(0, source.calls.get());
+            assertTrue(logged(appender, ch.qos.logback.classic.Level.WARN).contains("the metadata"
+                    + " store's reference lists were written by a newer build (revision 2); not"
+                    + " re-seeding them"),
+                    () -> logged(appender, ch.qos.logback.classic.Level.WARN).toString());
+            assertEquals(-1, java.util.Arrays.mismatch(before, Files.readAllBytes(file)),
+                    "the store is left alone");
         }
         finally
         {

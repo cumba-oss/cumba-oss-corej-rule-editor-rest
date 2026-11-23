@@ -12,10 +12,12 @@ import net.cumba.cdisc.metadata.store.StoredCtPackage;
 import net.cumba.cdisc.metadata.store.StoredDataStructure;
 import net.cumba.cdisc.metadata.store.StoredDataset;
 import net.cumba.cdisc.metadata.store.StoredProduct;
+import net.cumba.cdisc.metadata.store.StoredReferenceLists;
 import net.cumba.cdisc.metadata.store.StoredTerm;
 import net.cumba.cdisc.metadata.store.StoredVariable;
 import net.cumba.cdisc.metadata.store.StoredVariableSet;
 import net.cumba.cdisc.metadata.store.seed.StoreErrata;
+import net.cumba.cdisc.metadata.store.seed.StoreReferenceLists;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -72,6 +74,25 @@ public final class TestStore
         write(aFile, "TestStore");
     }
 
+    /**
+     * A reference-lists part (PLAN-feature-store-iso3166-countries): any seeded part with this
+     * build's {@code store-reference-lists} line reads as current, so start-up leaves the store
+     * alone on its account, as for a store this build seeded.
+     */
+    public static final StoredReferenceLists CURRENT_LISTS = StoredReferenceLists.seeded(List
+            .of(new StoredReferenceLists.Entry(StoredReferenceLists.ISO3166_1_ALPHA3, "ISO 3166-1",
+                    "alpha-3", "cldr-49", "TestStore", "Unicode-3.0", List.of("USA"))));
+
+    /** This build's reference-lists provenance line for {@link #CURRENT_LISTS}. */
+    public static final StoreProvenance CURRENT_LISTS_LINE = new StoreProvenance(
+            StoreReferenceLists.PROVENANCE_SOURCE,
+            StoreReferenceLists.shippedDigest() + " lists:ISO3166-1-ALPHA3@cldr-49", "");
+
+    private static void withCurrentReferenceLists(MetadataStoreWriter aWriter)
+    {
+        aWriter.referenceLists(CURRENT_LISTS).addProvenance(CURRENT_LISTS_LINE);
+    }
+
 
     /**
      * The same store with {@code aRef} as its provenance reference — tells two seeds apart
@@ -95,10 +116,35 @@ public final class TestStore
                 .addProduct(adam()).addCtPackage(ct()).publishedCtPackages(List.of(CT_PACKAGE))
                 .productCatalogue(List.of(IG_KEY, MODEL_KEY, ADAM_KEY))
                 .addProvenance(new StoreProvenance("fixture", aRef, "2026-10-06T00:00:00Z"));
+        withCurrentReferenceLists(writer);
         if (aErrata != null)
         {
             writer.addProvenance(new StoreProvenance("errata-register", aErrata, ""));
         }
+        writer.write(aFile);
+    }
+
+
+    /**
+     * The same store, under this build's errata register, with {@code aLists} as its
+     * reference-lists part and {@code aLine} as its {@code store-reference-lists} provenance line
+     * (none when {@code null}) — PLAN-feature-store-iso3166-countries LOW-3.
+     */
+    public static void writeUnderReferenceLists(Path aFile, String aRef,
+            StoredReferenceLists aLists, @Nullable StoreProvenance aLine)
+        throws IOException
+    {
+        MetadataStoreWriter writer = new MetadataStoreWriter().addProduct(ig()).addProduct(model())
+                .addProduct(adam()).addCtPackage(ct()).publishedCtPackages(List.of(CT_PACKAGE))
+                .productCatalogue(List.of(IG_KEY, MODEL_KEY, ADAM_KEY))
+                .addProvenance(new StoreProvenance("fixture", aRef, "2026-10-06T00:00:00Z"))
+                .referenceLists(aLists);
+        if (aLine != null)
+        {
+            writer.addProvenance(aLine);
+        }
+        writer.addProvenance(
+                new StoreProvenance("errata-register", StoreErrata.shippedDigest(), ""));
         writer.write(aFile);
     }
 
@@ -112,6 +158,7 @@ public final class TestStore
         new MetadataStoreWriter().addProduct(ig()).addCtPackage(ct())
                 .publishedCtPackages(List.of(CT_PACKAGE)).productCatalogue(List.of(IG_KEY))
                 .addProvenance(new StoreProvenance("fixture", aRef, "2026-10-06T00:00:00Z"))
+                .referenceLists(CURRENT_LISTS).addProvenance(CURRENT_LISTS_LINE)
                 .addProvenance(
                         new StoreProvenance("errata-register", StoreErrata.shippedDigest(), ""))
                 .write(aFile);
@@ -128,6 +175,7 @@ public final class TestStore
         new MetadataStoreWriter().addProduct(model()).addCtPackage(ct())
                 .publishedCtPackages(List.of(CT_PACKAGE)).productCatalogue(List.of(MODEL_KEY))
                 .addProvenance(new StoreProvenance("fixture", aRef, "2026-10-06T00:00:00Z"))
+                .referenceLists(CURRENT_LISTS).addProvenance(CURRENT_LISTS_LINE)
                 .addProvenance(
                         new StoreProvenance("errata-register", StoreErrata.shippedDigest(), ""))
                 .write(aFile);
@@ -142,6 +190,7 @@ public final class TestStore
                 .addCtPackage(ct()).publishedCtPackages(List.of(CT_PACKAGE))
                 .productCatalogue(List.of(IG_KEY, MODEL_KEY, ADAM_KEY))
                 .addProvenance(new StoreProvenance("fixture", "TestStore", "2026-10-06T00:00:00Z"))
+                .referenceLists(CURRENT_LISTS).addProvenance(CURRENT_LISTS_LINE)
                 .addProvenance(
                         new StoreProvenance("errata-register", StoreErrata.shippedDigest(), ""))
                 .codetables(aCodetables).write(aFile);
