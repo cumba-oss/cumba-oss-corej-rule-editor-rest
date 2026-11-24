@@ -240,13 +240,14 @@ the served document drifts from the file — regenerate with
 | `GET /api/info` | — | `{service, version, commit, repository{url, owner, name, forge}, anonymousRead}` | — |
 | `GET /api/session/csrf` | — | `{headerName, parameterName, token}` | 500 `CSRF_INACTIVE` (a misconfigured server) |
 | `POST /api/session/login` | `{login, token}` | `SessionInfo {id, login, name, email, mode, defaultBranch}` | 400 `BAD_REQUEST`, 401 `FORGE_REFUSED`, 403 `CSRF`, 502 `FORGE_UNAVAILABLE` |
-| `GET /api/session` | — | `SessionInfo` | 401 `UNAUTHENTICATED` |
+| `GET /api/session` | — | `SessionInfo` (+ `notice` while a removed workspace's notice stands) | 401 `UNAUTHENTICATED` |
 | `POST /api/session/logout` | — | 204 | — |
-| `GET /api/status` | — | `{branch, head, defaultBranch, readOnly, uncommitted[{path, kind}], ignored[…], unpushed{unpushed, hasTrackingRef, aheadCount, behindCount, commits[{sha, message, author}]}}` | 401 |
-| `GET /api/branches?fetch=` | `fetch=true` fetches + prunes first | `{current, defaultBranch, head, branches[{name, kind: LOCAL\|REMOTE, head, current, isDefault, unpushed?}]}` | 401, 502 |
+| `POST /api/session/notice/dismiss` | — (drops a removed workspace's notice and with it the `409 WORKSPACE_EVICTED` refusal) | 204 | 401 `UNAUTHENTICATED` |
+| `GET /api/status` | — | `{branch, head, defaultBranch, readOnly, uncommitted[{path, kind}], ignored[…], unpushed{unpushed, hasTrackingRef, aheadCount, behindCount, commits[{sha, message, author}]}, refKind: BRANCH\|TAG, workspace}` — without a workspace of its own (`workspace: false`) nothing is uncommitted or unpushed | 401 |
+| `GET /api/branches?fetch=` | `fetch=true` refreshes the shared store (and an author's tracking refs from it) first | `{current, defaultBranch, head, branches[{name, kind: LOCAL\|REMOTE, head, current, isDefault, unpushed?}], tags[{name, head, current}]}` | 401, 502 |
 | `POST /api/branches` | `{name, branch, head}` — from the remote default branch, checked out | `Branches` | 400, 403 `READ_ONLY`, 409 `STALE` / `DIRTY_TREE` / `BRANCH_EXISTS` / `DEFAULT_BRANCH` |
-| `POST /api/branches/switch` | `{name, branch, head}` — a local or a remote branch | `Branches` | 404, 409 `STALE` / `DIRTY_TREE` |
-| `POST /api/branches/delete` | `{name}` — a local branch holding nothing unpushed; open to a read-only session (its own clone only) | `Branches` | 404, 409 `UNPUSHED` / `CURRENT_BRANCH` |
+| `POST /api/branches/switch` | `{name, kind?: BRANCH\|TAG, branch, head}` — a local or a remote branch, or a tag for review (writes then `409 TAG_VIEW`) | `Branches` | 404, 409 `STALE` / `DIRTY_TREE` |
+| `POST /api/branches/delete` | `{name}` — a local branch of the author's workspace holding nothing unpushed | `Branches` | 403 `READ_ONLY`, 404 (also without a workspace), 409 `UNPUSHED` / `CURRENT_BRANCH` |
 | `POST /api/branches/update-from-default` | `{branch, head}` | `{merge{ref, status: ALREADY_UP_TO_DATE\|FAST_FORWARD\|MERGED, head}, branch, head}` | 403, 409 `STALE` / `DIRTY_TREE` / `DEFAULT_BRANCH` / `MERGE_CONFLICT{ref, paths, head}` |
 | `POST /api/branches/update-from-remote` | `{branch, head}` — `origin/<current>` | as above | as above, 404 when the remote branch is gone |
 | `POST /api/commit` | `{message, branch, head}` — stages every saved change under the allow-list | `{commit{sha, message, author}, branch, head}` | 400, 403, 409 `STALE` / `DEFAULT_BRANCH` / `NOTHING_TO_COMMIT` |
