@@ -683,7 +683,7 @@ jobs:
           set -eo pipefail
           if ! command -v gpg >/dev/null 2>&1; then
               echo "::error::gpg is not installed in the build image. Release assets" \
-                   "cannot be signed. Add gnupg to maven-with-nodejs, or install it in" \
+                   "cannot be signed. Add gnupg to the cumba-ci image, or install it in" \
                    "this step. Refusing to publish unsigned assets." >&2
               exit 1
           fi
