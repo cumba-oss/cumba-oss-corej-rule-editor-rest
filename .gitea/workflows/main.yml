@@ -36,11 +36,11 @@ jobs:
       # ⚠ There is deliberately NO `|| 'literal-host'` fallback — a fallback
       # would put the hostname straight back into the repo, defeating the
       # point. The trade-off: if the variable is unset or misspelled, the image
-      # resolves to `/maven-with-nodejs:...` and the job dies at the container
+      # resolves to `/cumba-ci-nonroot:...` and the job dies at the container
       # pull with a confusing error. `container.image` is evaluated before the
       # job starts, so no step can guard it and no `env:` value can feed it
       # (the `env` context is not available here) — the variable MUST exist.
-      image: ${{ vars.DOCKER_REGISTRY_HOSTNAME }}/maven-with-nodejs:3.10-eclipse-temurin-25
+      image: ${{ vars.DOCKER_REGISTRY_HOSTNAME }}/cumba-ci-nonroot:mvn3.10-jdk25
     # Force bash with -eo pipefail so `mvn ... | tee` propagates failures.
     # Without this, act_runner's implicit shell drops pipefail and a failed
     # Maven build returns tee's exit code (0), silently passing the step.
@@ -79,6 +79,17 @@ jobs:
           # Sonar needs full history for blame / new-code detection
           fetch-depth: 0
 
+      # The build runs as the image's non-root user (PLAN-ci-non-root-container, meta repo): a
+      # test that expects a permission refusal means nothing as root, and a root run skips
+      # them. Identical in every build job - check_ci_report_steps.py (meta repo) guards it.
+      - name: Runs as the non-root CI user
+        run: |
+          echo "uid=$(id -u) gid=$(id -g) user=$(id -un) HOME=$HOME workspace=$PWD"
+          if [ "$(id -u)" = 0 ]; then echo "::error::the build job runs as root - use the cumba-ci-nonroot image"; exit 1; fi
+          for d in "$HOME" "$HOME/.m2/repository" "$HOME/.pitest-history" "$PWD"; do
+            [ -w "$d" ] || { echo "::error::$d is not writable for $(id -un)"; exit 1; }
+          done
+
       # Maven deps and plugins are needed from the very first Maven pass, so
       # restore at the top. Saved in a separate `if: always()` step at the end
       # of the job (not the combined actions/cache@v4), so a run that downloads
@@ -92,9 +103,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
-          key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
+          key: ${{ runner.os }}-ci1000-maven-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
-            ${{ runner.os }}-maven-
+            ${{ runner.os }}-ci1000-maven-
 
       - name: Show toolchain
         run: |
@@ -271,9 +282,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.pitest-history
-          key: ${{ runner.os }}-pitest-${{ github.run_id }}
+          key: ${{ runner.os }}-ci1000-pitest-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-pitest-
+            ${{ runner.os }}-ci1000-pitest-
 
       # Pass 4 (heaviest, LAST): mutation testing. Reached only once passes 1-3
       # are green, so a failing test / SpotBugs finding aborts the build BEFORE
@@ -404,7 +415,7 @@ jobs:
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:
           path: ~/.sonar/cache
-          key: ${{ runner.os }}-sonar-${{ hashFiles('**/pom.xml') }}
+          key: ${{ runner.os }}-ci1000-sonar-${{ hashFiles('**/pom.xml') }}
 
       - name: Sonar analysis
         id: sonar
@@ -425,7 +436,7 @@ jobs:
           ZSTD_CLEVEL: 1
         with:
           path: ~/.sonar/cache
-          key: ${{ runner.os }}-sonar-${{ hashFiles('**/pom.xml') }}
+          key: ${{ runner.os }}-ci1000-sonar-${{ hashFiles('**/pom.xml') }}
 
       - name: Upload Maven Sonar log
         if: ${{ always() && steps.sonar.conclusion != 'skipped' }}
@@ -578,7 +589,7 @@ jobs:
         if: ${{ always() && steps.pitest.conclusion != 'skipped' }}
         with:
           path: ~/.pitest-history
-          key: ${{ runner.os }}-pitest-${{ github.run_id }}
+          key: ${{ runner.os }}-ci1000-pitest-${{ github.run_id }}
 
       # Purge our own freshly-built artifacts from ~/.m2 BEFORE saving the Maven
       # cache below, so the cache holds only third-party deps (never this
@@ -602,7 +613,7 @@ jobs:
           ZSTD_CLEVEL: 1
         with:
           path: ~/.m2/repository
-          key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
+          key: ${{ runner.os }}-ci1000-maven-${{ hashFiles('**/pom.xml') }}
 
   # Cut the Gitea release LAST — only after every gate AND the Nexus deploy
   # succeeded, so a release is never announced without its artifacts behind it.
@@ -616,7 +627,7 @@ jobs:
       # The JS actions below (download-artifact, gitea-release-action) need a
       # node runtime; the bare runner host has none. Reuse the node-bearing
       # build image — heavier than needed, but already pullable, no new dep.
-      image: ${{ vars.DOCKER_REGISTRY_HOSTNAME }}/maven-with-nodejs:3.10-eclipse-temurin-25
+      image: ${{ vars.DOCKER_REGISTRY_HOSTNAME }}/cumba-ci:mvn3.10-jdk25
     # ⛔ bash, EXPLICITLY. Gitea's act_runner defaults a job's steps to `sh -e`, which is
     # dash — it has no `pipefail` and no `shopt`, both of which the signing steps below
     # use. GitHub defaults to bash, so this divergence is invisible in the .github file
