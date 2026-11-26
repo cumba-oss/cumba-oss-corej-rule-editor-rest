@@ -27,6 +27,19 @@ on:
 jobs:
   build:
 
+    # Pass 4 is the long pole, and a COLD run (no ~/.pitest-history yet,
+    # single-threaded by deliberate policy) takes far longer than a warm one.
+    #
+    # ⚠ Sized to the COLD run, not the warm one. A cap that kills the first run
+    # stops pitest writing history.bin, so the next run is cold too and the repo
+    # times out forever.
+    #
+    # The job cap is a backstop against a runner held indefinitely; the cap that
+    # matters is the STEP-level one on Pitest, because a job timeout cancels the
+    # remaining steps — losing both the `if: always()` log uploads that are the
+    # diagnosis AND the "Save Pitest history" step that would have warmed the
+    # next run. A step timeout fails only that step and lets both run.
+    timeout-minutes: 300
     runs-on: ubuntu-latest
     container:
       # Registry host comes from the `DOCKER_REGISTRY_HOSTNAME` Gitea variable
@@ -309,6 +322,7 @@ jobs:
       # explicit rather than inherited from `defaults.run.shell` — without it
       # `tee`'s exit code (0) would mask a red mutation run entirely.
       - name: Pitest
+        timeout-minutes: 240
         id: pitest
         run: |
           set -o pipefail
@@ -322,10 +336,16 @@ jobs:
           #    zip, and the assembly would rebuild it (and its exploded copy) from
           #    scratch. No pass runs `clean`, so the bundle built by the install pass
           #    above is still in target/ for the smoke-test and upload steps below.
-          mvn -B -P Pitest verify -DskipTests -DskipPmd -DskipSpotbugs -Dspotless.check=true \
+          # The mutation pass ends itself 10 minutes before this step's timeout-minutes (TERM, then KILL
+          # 2 min later): a cold run that overruns stops Maven, so "Save Pitest history" reads a quiescent
+          # directory and keeps the finished modules' history (cumba-corej run 44787 was killed at the
+          # step cap with Maven still writing: `tar: history.bin: file changed as we read it`).
+          # check_ci_report_steps.py (meta repo, rule 8) guards N == timeout-minutes - 10.
+          timeout --signal=TERM --kill-after=2m 230m mvn -B -P Pitest verify -DskipTests -DskipPmd -DskipSpotbugs -Dspotless.check=true \
               -Dassembly.skipAssembly=true \
               -Dpitest.enabled=true -Dpitest.failOnError=true \
               -Drevision=${{ steps.ver.outputs.version }} | tee maven-pitest.log || rc=$?
+          if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "::error::Pitest stopped by its in-step timeout (230 min, 10 below the step cap); history of the finished modules is saved, the next run continues from it"; fi
           echo "$rc" > pitest.rc
           echo "Pitest exit code: $rc"
 
