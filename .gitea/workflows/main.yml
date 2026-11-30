@@ -27,19 +27,11 @@ on:
 jobs:
   build:
 
-    # Pass 4 is the long pole, and a COLD run (no ~/.pitest-history yet,
-    # single-threaded by deliberate policy) takes far longer than a warm one.
-    #
-    # ⚠ Sized to the COLD run, not the warm one. A cap that kills the first run
-    # stops pitest writing history.bin, so the next run is cold too and the repo
-    # times out forever.
-    #
-    # The job cap is a backstop against a runner held indefinitely; the cap that
-    # matters is the STEP-level one on Pitest, because a job timeout cancels the
-    # remaining steps — losing both the `if: always()` log uploads that are the
-    # diagnosis AND the "Save Pitest history" step that would have warmed the
-    # next run. A step timeout fails only that step and lets both run.
-    timeout-minutes: 300
+    # Sized to the build WITHOUT Pitest, which runs in no CI since 2026-11-29 (owner: manual
+    # only, meta run_pitest.sh; PLAN-ci-pitest-manual-only): 2x the longest remaining build job
+    # over the last 30 green runs, rounded up to 10 min, at least 60 (a smaller cap that already
+    # fitted the build WITH Pitest is kept). A backstop against a hung test holding the runner.
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     container:
       # Registry host comes from the `DOCKER_REGISTRY_HOSTNAME` Gitea variable
@@ -74,11 +66,6 @@ jobs:
       # Maven CI gates shared by the cheap-to-medium passes (compile, unit
       # tests + static analysis): every static-analysis check that runs
       # report-only locally is flipped to "fail on finding" here.
-      # Pitest is the heaviest gate and runs LAST in its own pass (see the
-      # "Pitest" step), so its -Dpitest.enabled / -Dpitest.failOnError flags
-      # are NOT in this shared var — keeping them here would drag mutation
-      # testing back into the interleaved verify pass and defeat fail-fast
-      # ordering.
       #   maven.compiler.failOnWarning - fail on any compiler warning
       #   spotless.check               - verify mode (no rewriting)
       #   pmd.failOnViolation          - fail on any PMD finding
@@ -197,9 +184,8 @@ jobs:
           retention-days: 14
 
       # Pass 3: unit tests + JaCoCo + PMD + SpotBugs, and `install` to ~/.m2 so
-      # the tag-build release step resolves the reactor jars. Pitest is NOT
-      # activated here — every cheaper gate must go green across ALL modules
-      # before any module spends time on the heavy mutation pass.
+      # the tag-build release step resolves the reactor jars. Pitest runs in
+      # no CI (manual only; PLAN-ci-pitest-manual-only).
       - name: Test & Verify
         run: mvn -B install -Drevision=${{ steps.ver.outputs.version }} ${MAVEN_CI_GATES} | tee maven-verify.log
 
@@ -267,160 +253,6 @@ jobs:
           path: target/ci-reports/surefire-reports.tar.gz
           if-no-files-found: warn
           retention-days: 7
-
-      # Restore the Pitest history ONLY here, right before the mutation pass —
-      # and only when we actually reach it. If any earlier pass failed, this
-      # step (and Pitest) are auto-skipped, so we never pull the cache for a run
-      # that won't mutate. Pitest writes per-module incremental state to
-      # `~/.pitest-history/<artifactId>/history.bin` via the
-      # `io.github.mibimiflo:pitest-history` SPI plugin (root pom's Pitest
-      # profile pins historyInputFile/historyOutputFile to `${user.home}`).
-      #
-      # ⚠ HOME, not the repo root. Outside any module's `target/` so `mvn clean`
-      # does not wipe it — but also outside the checkout, which matters:
-      # `actions/checkout` runs `git clean -ffdx` when it finds an existing repo
-      # in the workspace, and `-x` deletes IGNORED files too, so a gitignored
-      # repo-root `.pitest-history/` is NOT safe from it on a reused runner
-      # workspace. A home-dir path also lets both cache steps name a plain
-      # DIRECTORY instead of a `**` glob — actions/cache hard-fails a save whose
-      # path pattern matches nothing, which an aborted mutation run can produce.
-      #
-      # A warm restore lets the pass complete in a fraction of a cold run. The
-      # key is the run id (every run pushes a fresh entry; a re-run of the same
-      # commit would collide on a SHA key and silently no-op the save) and the
-      # restore-keys glob picks up the most recent snapshot regardless of
-      # branch. The matching "Save Pitest history" runs only if this step
-      # started (see end of job).
-      - name: Restore Pitest history
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.pitest-history
-          key: ${{ runner.os }}-ci1000-pitest-${{ github.run_id }}
-          restore-keys: |
-            ${{ runner.os }}-ci1000-pitest-
-
-      # Pass 4 (heaviest, LAST): mutation testing. Reached only once passes 1-3
-      # are green, so a failing test / SpotBugs finding aborts the build BEFORE
-      # any mutation work. Reuses the classes/tests already compiled by pass 3.
-      # `-DskipTests` skips the redundant surefire run (pitest forks its own
-      # test runs); the pitest plugin's own `skipTests` is pinned to `false` in
-      # the pom so the `-DskipTests` here does NOT skip the mutation pass (it
-      # otherwise would, silently turning this gate into a no-op).
-      # `-Dpitest.failOnError=true` promotes each module's `pitest.*.target` to
-      # a hard threshold via the pom's `pitest-fail-on-error` profile.
-      # ⚠ This step deliberately does NOT fail the job itself. A failing
-      # mutation gate must still publish its log and its per-module reports —
-      # those artifacts ARE the diagnosis (diff per-module scores; never touch a
-      # threshold via CLI -D). Letting `mvn` abort the step made every upload
-      # below a dependant of the step's own success: `if: always()` covers a
-      # normal non-zero exit, but NOT a step that is killed outright (minion
-      # OOM, container teardown, or a job timeout — the mutation pass is by far
-      # the longest step here), and in that case the log was lost.
-      #
-      # So: capture the exit code, let the step succeed, upload, and only THEN
-      # re-raise it in the "Pitest gate" step below. `set -o pipefail` is
-      # explicit rather than inherited from `defaults.run.shell` — without it
-      # `tee`'s exit code (0) would mask a red mutation run entirely.
-      - name: Pitest
-        timeout-minutes: 240
-        id: pitest
-        run: |
-          set -o pipefail
-          # Guarantee the cache path exists: "Save Pitest history" below runs
-          # unconditionally once this step starts, and actions/cache fails a
-          # save whose path does not exist — which a mutation run killed before
-          # the first module wrote history would otherwise produce.
-          mkdir -p ~/.pitest-history
-          rc=0
-          # ⚠ -Dassembly.skipAssembly: this pass does not need the 55-75 MB distribution
-          #    zip, and the assembly would rebuild it (and its exploded copy) from
-          #    scratch. No pass runs `clean`, so the bundle built by the install pass
-          #    above is still in target/ for the smoke-test and upload steps below.
-          # The mutation pass ends itself 10 minutes before this step's timeout-minutes (TERM, then KILL
-          # 2 min later): a cold run that overruns stops Maven, so "Save Pitest history" reads a quiescent
-          # directory and keeps the finished modules' history (cumba-corej run 44787 was killed at the
-          # step cap with Maven still writing: `tar: history.bin: file changed as we read it`).
-          # check_ci_report_steps.py (meta repo, rule 8) guards N == timeout-minutes - 10.
-          timeout --signal=TERM --kill-after=2m 230m mvn -B -P Pitest verify -DskipTests -DskipPmd -DskipSpotbugs -Dspotless.check=true \
-              -Dassembly.skipAssembly=true \
-              -Dpitest.enabled=true -Dpitest.failOnError=true \
-              -Drevision=${{ steps.ver.outputs.version }} | tee maven-pitest.log || rc=$?
-          if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "::error::Pitest stopped by its in-step timeout (230 min, 10 below the step cap); history of the finished modules is saved, the next run continues from it"; fi
-          echo "$rc" > pitest.rc
-          echo "Pitest exit code: $rc"
-
-      # A KILLED mutant can still leave files in the checkout: the minions run
-      # in the repo root, so a mutant that empties or redirects a path writes
-      # there (cumba-license-cli UW9: a mutant made keygen write .spki / .pk8 into
-      # the root). Any untracked or modified file after the mutation run is a
-      # leak and reds here. The CI's own root files (the tee'd maven-*.log,
-      # pitest.rc) are expected; target/ is gitignored. Same step as
-      # cumba-license-cli's.
-      - name: Pitest leaves the checkout clean
-        if: ${{ always() && steps.pitest.conclusion != 'skipped' }}
-        run: |
-          # A failing git status must red, never read as "nothing left".
-          status="$(git status --porcelain --untracked-files=all)" \
-              || { echo "::error::git status failed, the checkout cannot be checked"; exit 1; }
-          left="$(printf '%s\n' "$status" | grep -vE '^(\?\? (maven-[a-z]+\.log|pitest\.rc))?$' || true)"
-          if [ -n "$left" ]; then
-              echo "::error::the mutation run left files in the checkout:"
-              echo "$left"
-              exit 1
-          fi
-          echo "The mutation run left the checkout clean."
-
-      - name: Upload Maven Pitest log
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v3
-        with:
-          name: maven-pitest-log
-          path: maven-pitest.log
-          if-no-files-found: warn
-          retention-days: 14
-
-      # Pack each report tree into ONE archive before uploading it: Gitea's
-      # artifact v3 backend stores every uploaded FILE as one action_artifact
-      # row, and the unpacked trees were thousands of rows per run (1.43 M rows
-      # by 2026-10-20, whose expiry cleanup hung for 13 days). Identical in
-      # every repo — check_ci_report_steps.py (meta repo) guards it.
-      - name: Pack Pitest reports
-        if: always()
-        run: |
-          pack() {  # pack <artifact-name> <find -path pattern>...
-            local out="target/ci-reports/$1.tar.gz" p expr=() dirs=()
-            shift
-            for p in "$@"; do expr+=(-o -path "$p"); done
-            mapfile -d '' dirs < <(find . -path '*/node_modules' -prune -o \
-              -type d \( "${expr[@]:1}" \) -prune -print0)
-            if [ ${#dirs[@]} -eq 0 ]; then echo "::warning::nothing to pack for $out"; return 0; fi
-            mkdir -p target/ci-reports && tar -czf "$out" "${dirs[@]}"
-          }
-          pack pitest-reports '*/target/pit-reports'
-
-      - name: Upload Pitest reports
-        uses: actions/upload-artifact@v3
-        if: ${{ always() }}
-        with:
-          name: pitest-reports
-          path: target/ci-reports/pitest-reports.tar.gz
-          if-no-files-found: warn
-          retention-days: 7
-
-      # Re-raise the mutation gate's result, AFTER both uploads. This keeps the
-      # original job semantics exactly: a red Pitest still fails the build here,
-      # so every step below (Sonar, release) is skipped just as it was when
-      # `mvn` failed the step directly — only now the log and reports are
-      # already published.
-      - name: Pitest gate
-        if: ${{ always() && steps.pitest.conclusion != 'skipped' }}
-        run: |
-          rc="$(cat pitest.rc 2>/dev/null || echo 1)"
-          if [ "$rc" -ne 0 ]; then
-              echo "::error::Pitest mutation gate failed (exit code $rc) — see the maven-pitest-log and pitest-reports artifacts."
-              exit "$rc"
-          fi
-          echo "Pitest mutation gate passed."
 
       # Restore the Sonar scanner cache ONLY here, right before the Sonar step,
       # and only on the non-tag builds that actually run Sonar (same `if:` as
@@ -595,21 +427,6 @@ jobs:
           #    for.)
           if-no-files-found: error
           retention-days: 2
-
-      # Save the (possibly partial) Pitest history — but ONLY if the Pitest step
-      # actually started (`conclusion != 'skipped'`); `always()` so a failed
-      # mutation run still saves. The mutation reactor is fail-fast, so a red
-      # Pitest run still leaves fresh history.bin for every module that
-      # completed before the abort; persisting it keeps those modules warm next
-      # time instead of re-running them cold. If an earlier pass failed, Pitest
-      # never ran and there is nothing new to save, so this step is skipped too.
-      # Unique run-id key, so the save never collides with an existing entry.
-      - name: Save Pitest history
-        uses: actions/cache/save@v4
-        if: ${{ always() && steps.pitest.conclusion != 'skipped' }}
-        with:
-          path: ~/.pitest-history
-          key: ${{ runner.os }}-ci1000-pitest-${{ github.run_id }}
 
       # Purge our own freshly-built artifacts from ~/.m2 BEFORE saving the Maven
       # cache below, so the cache holds only third-party deps (never this
