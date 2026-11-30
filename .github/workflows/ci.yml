@@ -88,6 +88,29 @@ jobs:
           distribution: temurin
           java-version: '25'
 
+      # ⭐ Maven is installed here, pinned, never taken from the runner image: the
+      # image's Maven moves with the image (ubuntu-24.04 shipped 3.10.0, its
+      # successor ubuntu-26.04 ships 3.9.15, and `ubuntu-latest` switched on
+      # 2026-11-30), while every pom's enforcer requires >= 3.10.0.
+      # From Maven Central, not archive/dlcdn.apache.org: Central keeps every
+      # release forever, while dlcdn holds only the newest one. The sha512 is
+      # pinned HERE (never fetched beside the tarball) and was checked against
+      # Apache's published one. A version bump changes BOTH values; Central
+      # serves the new hash at <tarball URL>.sha512.
+      # This step is byte-identical in every cumba-oss repo; copy it unchanged.
+      - name: Set up Maven
+        env:
+          MAVEN_VERSION: 3.10.2
+          MAVEN_SHA512: 57d2db6b37e7582119137ade544557bba741b29e62109ef81539a2bdfd6d0e641fdd5d8edb014af1816d0510deac6fac8f347433b3a1aa36316ba85aa77b8119
+        run: |
+          url="https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}/apache-maven-${MAVEN_VERSION}-bin.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/apache-maven.tar.gz" "$url"
+          echo "${MAVEN_SHA512}  $RUNNER_TEMP/apache-maven.tar.gz" | sha512sum -c -
+          tar -xzf "$RUNNER_TEMP/apache-maven.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/apache-maven-${MAVEN_VERSION}/bin/mvn" -B -v
+          # Prepended to PATH for every LATER step, ahead of the image's mvn.
+          echo "$RUNNER_TEMP/apache-maven-${MAVEN_VERSION}/bin" >> "$GITHUB_PATH"
+
       # ⭐ Sibling -SNAPSHOT artifacts (net.cumba:cumba-oss-*) resolve from the
       # Central Portal snapshot repository. The poms deliberately name NO
       # snapshot repository (each forge supplies its own), so this step writes a
