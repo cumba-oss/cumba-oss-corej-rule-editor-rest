@@ -29,7 +29,7 @@ jobs:
 
     # Sized to the build WITHOUT Pitest, which runs in no CI since 2026-11-29 (owner: manual
     # only, meta run_pitest.sh; PLAN-ci-pitest-manual-only): 2x the longest remaining build job
-    # over the last 30 green runs, rounded up to 10 min, at least 60 (a smaller cap that already
+    # over up to the last 30 green runs (fewer in young repos), rounded up to 10 min, at least 60 (a smaller cap that already
     # fitted the build WITH Pitest is kept). A backstop against a hung test holding the runner.
     timeout-minutes: 60
     runs-on: ubuntu-latest
@@ -185,7 +185,7 @@ jobs:
 
       # Pass 3: unit tests + JaCoCo + PMD + SpotBugs, and `install` to ~/.m2 so
       # the tag-build release step resolves the reactor jars. Pitest runs in
-      # no CI (manual only; PLAN-ci-pitest-manual-only).
+      # no CI (manual only: meta run_pitest.sh; PLAN-ci-pitest-manual-only).
       - name: Test & Verify
         run: mvn -B install -Drevision=${{ steps.ver.outputs.version }} ${MAVEN_CI_GATES} | tee maven-verify.log
 

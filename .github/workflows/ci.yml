@@ -61,7 +61,7 @@ jobs:
     runs-on: ubuntu-latest
     # Sized to the build WITHOUT Pitest, which runs in no CI since 2026-11-29 (owner: manual
     # only, meta run_pitest.sh; PLAN-ci-pitest-manual-only): 2x the longest remaining build job
-    # over the last 30 green runs, rounded up to 10 min, at least 60 (a smaller cap that already
+    # over up to the last 30 green runs (fewer in young repos), rounded up to 10 min, at least 60 (a smaller cap that already
     # fitted the build WITH Pitest is kept). A backstop against a hung test holding the runner.
     timeout-minutes: 60
     # Consumed by the release job to name the release without recomputing it.
