@@ -211,11 +211,11 @@ anonymous reads never do:
 A negative value refuses the start. Whenever `max-edit-sessions` is set, set
 `max-sessions-per-user` too: without it one author's tabs can fill the edit cap, and each further
 login of theirs ends another author's idle session. `503 SESSIONS_FULL` carries `mode` (`EDIT` / `READ_ONLY`)
-and `limit`, and no `Retry-After` (a slot frees at an unknown time). An ended session's next
+and `limit` (the per-user refusal also `scope: USER`), and no `Retry-After` (a slot frees at an unknown time). An ended session's next
 request that needs a session answers `401 SESSION_EVICTED` once (`mode`, `reason`: `USER_LIMIT`
 or `EDIT_LIMIT`) — also when that request is a mutating one whose CSRF token died with the
 session — then `401 UNAUTHENTICATED`; `GET /api/session/csrf`, the login, `GET /api/info`
-and anonymous reads never see it, so a stale cookie never blocks the re-login. The SPA treats it
+and anonymous GETs never see it, so a stale cookie never blocks the re-login. The SPA treats it
 like an expired session: its buffers are kept and it asks for the token again. ⚠ Ending an
 author's last session makes them *away*, so their workspace becomes eligible for eviction and
 retention (§"Storage") exactly as after a timeout — never sooner than those rules allow (eviction

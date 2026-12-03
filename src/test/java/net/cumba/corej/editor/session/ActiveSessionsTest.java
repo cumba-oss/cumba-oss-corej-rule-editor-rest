@@ -462,6 +462,24 @@ class ActiveSessionsTest
     }
 
 
+    /**
+     * The per-user cap's own refusal: every other session of the user is itself still logging in
+     * (reserved, never a victim) — 503 SESSIONS_FULL scoped to the user (T2 lane 2 L1).
+     */
+    @Test
+    void aUserWhoseOtherSessionIsStillLoggingInIsRefused()
+    {
+        ActiveSessions sessions = caps(0, 0, 1);
+        sessions.admit(7, AccessMode.EDIT, null); // reserved, not established yet
+        EditorException refused = assertThrows(EditorException.class,
+                () -> sessions.admit(7, AccessMode.READ_ONLY, null));
+        assertEquals("SESSIONS_FULL", refused.code());
+        assertEquals("USER", refused.details().get("scope"));
+        assertEquals(1, refused.details().get("limit"));
+        assertEquals(1, sessions.live(7), "nothing changed");
+    }
+
+
     /** T2 lane 1 LOW-1: a released admission restores a victim only where its cap has room. */
     @Test
     void aReleaseNeverExceedsACap()

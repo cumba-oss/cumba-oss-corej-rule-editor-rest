@@ -303,7 +303,7 @@ public final class Errors
         return new EditorException(HttpStatus.SERVICE_UNAVAILABLE, "SESSIONS_FULL",
                 "You already hold the most sessions one user may (" + aLimit
                         + "), and each is still logging in. Try again shortly.",
-                Map.of("mode", aMode, "limit", aLimit));
+                Map.of("mode", aMode, "limit", aLimit, "scope", "USER"));
     }
 
 
