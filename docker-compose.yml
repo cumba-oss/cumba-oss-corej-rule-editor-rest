@@ -102,6 +102,15 @@ services:
       EDITOR_RUN_MAX_HEAP: ${EDITOR_RUN_MAX_HEAP:-1g}
       EDITOR_RUN_MAX_CONCURRENT: ${EDITOR_RUN_MAX_CONCURRENT:-2}
       EDITOR_RUN_TIMEOUT: ${EDITOR_RUN_TIMEOUT:-PT60S}
+      # Concurrent logged-in sessions (the README's "Session limits"); 0 = no limit. Read-only
+      # logins beyond their cap answer 503 SESSIONS_FULL; an edit login at its cap ends the
+      # least recently used edit session idle for EDITOR_LIMITS_EVICT_IDLE_SESSION, else 503.
+      # A read-only session's idle lifetime: 0 = server.servlet.session.timeout (8 h).
+      EDITOR_LIMITS_MAX_EDIT_SESSIONS: ${EDITOR_LIMITS_MAX_EDIT_SESSIONS:-0}
+      EDITOR_LIMITS_MAX_READ_ONLY_SESSIONS: ${EDITOR_LIMITS_MAX_READ_ONLY_SESSIONS:-0}
+      EDITOR_LIMITS_MAX_SESSIONS_PER_USER: ${EDITOR_LIMITS_MAX_SESSIONS_PER_USER:-0}
+      EDITOR_LIMITS_READ_ONLY_SESSION_TIMEOUT: ${EDITOR_LIMITS_READ_ONLY_SESSION_TIMEOUT:-0}
+      EDITOR_LIMITS_EVICT_IDLE_SESSION: ${EDITOR_LIMITS_EVICT_IDLE_SESSION:-15m}
       # The session cookie is Secure (see the HTTPS note above); false is a trial opt-out only.
       SERVER_SERVLET_SESSION_COOKIE_SECURE: ${COOKIE_SECURE:-true}
       # Believe X-Forwarded-For (for the per-client limits: logins, anonymous runs and

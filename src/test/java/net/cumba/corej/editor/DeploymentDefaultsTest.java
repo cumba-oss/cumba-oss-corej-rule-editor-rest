@@ -2,19 +2,23 @@ package net.cumba.corej.editor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.cumba.corej.editor.config.EditorProperties;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.convert.DurationStyle;
 import org.yaml.snakeyaml.Yaml;
 
 /**
@@ -103,5 +107,49 @@ class DeploymentDefaultsTest
                     ((Map<String, Object>) services.get(service)).get("networks"),
                     service + " joins the pinned network");
         }
+    }
+
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theComposeFilePassesTheSessionLimitsWithTheirApplicationDefaults() throws IOException
+    {
+        // PLAN-feature-rule-editor-session-limits (RV-Q42-Q43 L3): every editor.limits session
+        // key is passed through with an explicit default equal to application.yaml's — a key
+        // missing from the compose file, or a default differing from the yaml's, reds here
+        Map<String, Object> compose = new Yaml().load(read("docker-compose.yml"));
+        Map<String, Object> services = (Map<String, Object>) compose.get("services");
+        Map<String, Object> rest = (Map<String, Object>) services.get("rule-editor-rest");
+        Map<String, Object> env = (Map<String, Object>) rest.get("environment");
+        Map<String, Object> application = new Yaml()
+                .load(read("src/main/resources/application.yaml"));
+        Map<String, Object> editor = (Map<String, Object>) application.get("editor");
+        Map<String, Object> limits = (Map<String, Object>) editor.get("limits");
+        for (String key : List.of("max-edit-sessions", "max-read-only-sessions",
+                "max-sessions-per-user", "read-only-session-timeout", "evict-idle-session"))
+        {
+            String variable = "EDITOR_LIMITS_" + key.replace('-', '_').toUpperCase(Locale.ROOT);
+            Object passed = env.get(variable);
+            assertNotNull(passed, variable + " is passed to rule-editor-rest");
+            Matcher m = Pattern.compile("\\$\\{" + variable + ":-(.+)}")
+                    .matcher(String.valueOf(passed));
+            assertTrue(m.matches(), variable + " has an explicit default: " + passed);
+            Object yaml = limits.get(key);
+            assertNotNull(yaml, "application.yaml sets editor.limits." + key);
+            String composeDefault = m.group(1);
+            String yamlDefault = String.valueOf(yaml);
+            if (key.startsWith("max-"))
+            {
+                assertEquals(Integer.parseInt(yamlDefault), Integer.parseInt(composeDefault),
+                        variable);
+            }
+            else
+            {
+                // 15m and PT15M are the same Duration to Spring's binder
+                assertEquals(DurationStyle.detectAndParse(yamlDefault),
+                        DurationStyle.detectAndParse(composeDefault), variable);
+            }
+        }
+        assertEquals(Duration.ofMinutes(15), DurationStyle.detectAndParse("15m"));
     }
 }

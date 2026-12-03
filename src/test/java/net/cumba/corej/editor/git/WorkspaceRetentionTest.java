@@ -27,6 +27,7 @@ import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import net.cumba.corej.editor.config.EditorProperties;
+import net.cumba.corej.editor.session.AccessMode;
 import net.cumba.corej.editor.session.ActiveSessions;
 import net.cumba.corej.editor.testing.RemoteRepo;
 import net.cumba.corej.editor.testing.Stores;
@@ -349,8 +350,8 @@ class WorkspaceRetentionTest
         usedAt(8, USED);
         MockHttpSession editor = new MockHttpSession();
         MockHttpSession reader = new MockHttpSession();
-        sessions.opened(editor, 9);
-        sessions.opened(reader, 8);
+        sessions.opened(editor, 9, AccessMode.EDIT);
+        sessions.opened(reader, 8, AccessMode.READ_ONLY);
         Instant over = USED.plus(Duration.ofDays(7)).plusSeconds(1);
         WorkspaceRetention.Report r = asRuled().sweep(over);
         assertEquals(List.of(), r.deleted(), "their users are logged in");

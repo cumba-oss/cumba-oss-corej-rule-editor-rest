@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.error.EditorException;
+import net.cumba.corej.editor.session.AccessMode;
 import net.cumba.corej.editor.session.ActiveSessions;
 import net.cumba.corej.editor.testing.RemoteRepo;
 import net.cumba.corej.editor.testing.TestClock;
@@ -439,7 +440,8 @@ class WorkspaceServiceTest
         usedAt(service, 1, clock.instant().minus(Duration.ofHours(5)));
         usedAt(service, 2, clock.instant().minus(Duration.ofHours(3)));
         MockHttpSession live = new MockHttpSession();
-        sessions.opened(live, 1); // user 1 is logged in: the least recently used, but not away
+        sessions.opened(live, 1, AccessMode.EDIT); // user 1 is logged in: the least recently used,
+                                                   // but not away
 
         obtain(service, 3);
 
@@ -448,7 +450,7 @@ class WorkspaceServiceTest
 
         // with BOTH users logged in nothing can be evicted
         usedAt(service, 3, clock.instant().minus(Duration.ofHours(2)));
-        sessions.opened(new MockHttpSession(), 3);
+        sessions.opened(new MockHttpSession(), 3, AccessMode.EDIT);
         refused("WORKSPACE_CAPACITY", () -> obtain(service, 4));
 
         // the session ends: user 1 is away again
@@ -519,7 +521,7 @@ class WorkspaceServiceTest
         obtain(service, 1); // nothing on disk yet: under the budget
         usedAt(service, 1, clock.instant().minus(Duration.ofHours(5)));
         MockHttpSession live = new MockHttpSession();
-        sessions.opened(live, 1);
+        sessions.opened(live, 1, AccessMode.EDIT);
         EditorException e = refused("WORKSPACE_CAPACITY", () -> obtain(service, 2));
         assertTrue(e.getMessage().contains("bytes"), e.getMessage());
         live.invalidate();
@@ -540,7 +542,7 @@ class WorkspaceServiceTest
         WorkspaceService service = service();
         obtain(service, 1);
         MockHttpSession live = new MockHttpSession();
-        sessions.opened(live, 1); // never evictable: the budget alone decides
+        sessions.opened(live, 1, AccessMode.EDIT); // never evictable: the budget alone decides
         // the retention sweep reports what a kept workspace takes: here, the whole budget
         service.measured(1, 1_000_000_000L);
         refused("WORKSPACE_CAPACITY", () -> obtain(service, 2));
@@ -560,9 +562,9 @@ class WorkspaceServiceTest
         props.getWorkspace().setMaxBytes(1_000_000_000L);
         WorkspaceService service = service();
         obtain(service, 1);
-        sessions.opened(new MockHttpSession(), 1);
+        sessions.opened(new MockHttpSession(), 1, AccessMode.EDIT);
         obtain(service, 2); // created while the sweep runs
-        sessions.opened(new MockHttpSession(), 2);
+        sessions.opened(new MockHttpSession(), 2, AccessMode.EDIT);
         service.measured(2, 1_000_000_000L); // what it takes: the whole budget
         service.measured(1, 5); // the sweep reports the workspace it had listed
         refused("WORKSPACE_CAPACITY", () -> obtain(service, 3));

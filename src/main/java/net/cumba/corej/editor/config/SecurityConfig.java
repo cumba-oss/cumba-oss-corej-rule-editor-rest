@@ -1,10 +1,14 @@
 package net.cumba.corej.editor.config;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import net.cumba.corej.editor.git.AnonymousClone;
+import net.cumba.corej.editor.session.EvictedSessions;
 import net.cumba.corej.editor.session.LoginService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -42,7 +46,9 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code /logout} are the editor's own;</li>
  * <li>no session before it is needed; the login rotates the id;</li>
  * <li>an unauthenticated API call answers 401 as an RFC 9457 problem ({@code UNAUTHENTICATED}),
- * never a redirect; a CSRF failure 403 ({@code CSRF});</li>
+ * never a redirect — {@code SESSION_EVICTED} (with the evicted session's {@code mode} and the
+ * {@code reason}) once for a client whose session the session limits ended
+ * (PLAN-feature-rule-editor-session-limits SLM-C4); a CSRF failure 403 ({@code CSRF});</li>
  * <li>the read endpoints — the engine's buffer-in POSTs included — are served to a session, and to
  * nobody else unless the instance serves the anonymous snapshot right now (§5.1.6). That is decided
  * HERE, before a body is read (security review M2: an unauthenticated POST was deserialised in full
@@ -138,8 +144,8 @@ public class SecurityConfig
      * {@code POST /api/session/login} are open; {@code READ_GETS} / {@code READ_POSTS} need a
      * session or the served anonymous snapshot; every other {@code /api/**} needs a session;
      * anything else is open. Refusals answer {@code application/problem+json}: 401
-     * {@code UNAUTHENTICATED}, 403 {@code CSRF} for a missing or invalid token, 403
-     * {@code FORBIDDEN} otherwise.
+     * {@code UNAUTHENTICATED} ({@code SESSION_EVICTED} once for a session the session limits
+     * ended), 403 {@code CSRF} for a missing or invalid token, 403 {@code FORBIDDEN} otherwise.
      *
      * @param aHttp
      *            the builder being configured
@@ -151,6 +157,8 @@ public class SecurityConfig
      *            the editor settings supplying the CORS origins
      * @param aAnonymous
      *            the anonymous snapshot whose availability opens the reads
+     * @param aEvicted
+     *            the tombstones of the sessions the session limits ended
      * @return the built chain
      * @throws Exception
      *             as {@code HttpSecurity} configuration and {@code build()} declare
@@ -158,7 +166,7 @@ public class SecurityConfig
     @Bean
     public SecurityFilterChain editorSecurity(HttpSecurity aHttp,
             SecurityContextRepository aContexts, CsrfTokenRepository aCsrfTokens,
-            EditorProperties aProperties, AnonymousClone aAnonymous)
+            EditorProperties aProperties, AnonymousClone aAnonymous, EvictedSessions aEvicted)
         throws Exception
     {
         AuthorizationManager<RequestAuthorizationContext> readers = readers(aAnonymous);
@@ -174,8 +182,7 @@ public class SecurityConfig
                 .httpBasic(AbstractHttpConfigurer::disable).logout(AbstractHttpConfigurer::disable)
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint(
-                                (req, resp, ex) -> problem(resp, HttpStatus.UNAUTHORIZED,
-                                        "UNAUTHENTICATED", "log in first: POST /api/session/login"))
+                                (req, resp, ex) -> unauthenticated(req, resp, aEvicted))
                         .accessDeniedHandler(deniedHandler()))
                 .authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.GET, "/api/info", "/api/session/csrf",
@@ -189,6 +196,38 @@ public class SecurityConfig
                         .requestMatchers(HttpMethod.POST, READ_POSTS).access(readers)
                         .requestMatchers("/api/**").authenticated().anyRequest().permitAll());
         return aHttp.build();
+    }
+
+
+    /**
+     * The authentication entry point's answer: {@code 401 SESSION_EVICTED} once when the request's
+     * session id is the tombstone of a session the session limits ended (SLM-C4) — the tombstone is
+     * taken, so the next call answers {@code UNAUTHENTICATED} — else {@code 401 UNAUTHENTICATED}.
+     * Only a request that needs a session reaches it: the {@code permitAll} paths and an anonymous
+     * read never do, so a stale cookie never blocks the re-login (RV-Q42-Q43 M1).
+     */
+    static void unauthenticated(HttpServletRequest aRequest, HttpServletResponse aResponse,
+            EvictedSessions aEvicted)
+        throws IOException
+    {
+        Optional<EvictedSessions.Eviction> eviction = aEvicted
+                .take(aRequest.getRequestedSessionId());
+        if (eviction.isPresent())
+        {
+            EvictedSessions.Eviction e = eviction.get();
+            String why = e.reason() == EvictedSessions.Reason.USER_LIMIT
+                    ? "you opened more sessions than one user may hold at once"
+                    : "it was idle when another author logged in at the server's limit of edit "
+                            + "sessions";
+            problem(aResponse, HttpStatus.UNAUTHORIZED, "SESSION_EVICTED",
+                    "the server ended this session: " + why + ". Log in again to continue",
+                    Map.of("mode", e.mode().name(), "reason", e.reason().name()));
+        }
+        else
+        {
+            problem(aResponse, HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED",
+                    "log in first: POST /api/session/login");
+        }
     }
 
 
@@ -216,6 +255,14 @@ public class SecurityConfig
             String aDetail)
         throws IOException
     {
+        problem(aResponse, aStatus, aCode, aDetail, Map.of());
+    }
+
+
+    private static void problem(HttpServletResponse aResponse, HttpStatus aStatus, String aCode,
+            String aDetail, Map<String, String> aExtra)
+        throws IOException
+    {
         aResponse.setStatus(aStatus.value());
         aResponse.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         aResponse.setCharacterEncoding(StandardCharsets.UTF_8.name());
@@ -225,6 +272,7 @@ public class SecurityConfig
         body.put("status", aStatus.value());
         body.put("detail", aDetail);
         body.put("code", aCode);
+        aExtra.forEach(body::put);
         aResponse.getWriter().write(JSON.writeValueAsString(body));
     }
 }

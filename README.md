@@ -196,6 +196,28 @@ both the session id and the CSRF token: re-fetch it after login and after logout
 API calls answer `401` as a problem, never a redirect — the read endpoints, the buffer-in POSTs
 included, are decided by the security chain before a body is read.
 
+**Session limits** (`editor.limits.*`, read at startup; environment `EDITOR_LIMITS_…`, e.g.
+`EDITOR_LIMITS_MAX_EDIT_SESSIONS`). Only logged-in sessions count — pre-login sessions and
+anonymous reads never do:
+
+| setting | default | effect |
+|---|---|---|
+| `max-edit-sessions` | `0` (no limit) | an edit login at the cap ends the least recently used edit session idle for at least `evict-idle-session`; when none is idle it answers `503 SESSIONS_FULL` (an active author is never thrown out) |
+| `max-read-only-sessions` | `0` (no limit) | a read-only login at the cap answers `503 SESSIONS_FULL` |
+| `max-sessions-per-user` | `0` (no limit) | both modes together; a user at the cap loses their own least recently used other session (`503 SESSIONS_FULL` only while every other one is itself still logging in) |
+| `read-only-session-timeout` | `0` = `server.servlet.session.timeout` | the idle lifetime of a read-only session, so abandoned ones free their slot sooner |
+| `evict-idle-session` | `PT15M` | how long an edit session must have made no request before an edit login at the cap may end it |
+
+A negative value refuses the start. `503 SESSIONS_FULL` carries `mode` (`EDIT` / `READ_ONLY`)
+and `limit`, and no `Retry-After` (a slot frees at an unknown time). An ended session's next
+request that needs a session answers `401 SESSION_EVICTED` once (`mode`, `reason`: `USER_LIMIT`
+or `EDIT_LIMIT`), then `401 UNAUTHENTICATED`; `GET /api/session/csrf`, the login, `GET /api/info`
+and anonymous reads never see it, so a stale cookie never blocks the re-login. The SPA treats it
+like an expired session: its buffers are kept and it asks for the token again. ⚠ Ending an
+author's last session makes them *away*, so their workspace becomes eligible for eviction and
+retention (§"Storage") exactly as after a timeout — never sooner than those rules allow (eviction
+still takes only a workspace holding no unsaved work; retention keeps its own clocks).
+
 ⚠ **HTTPS.** The forge token lives in the session, so the cookie stays `Secure`: serve the editor
 through a TLS-terminating proxy (which also sets HSTS). Plain HTTP to anything but `localhost` is
 **not supported** — Chrome and Firefox send a `Secure` cookie to `http://localhost`, so a local
@@ -239,7 +261,7 @@ the served document drifts from the file — regenerate with
 |---|---|---|---|
 | `GET /api/info` | — | `{service, version, commit, repository{url, owner, name, forge}, anonymousRead}` | — |
 | `GET /api/session/csrf` | — | `{headerName, parameterName, token}` | 500 `CSRF_INACTIVE` (a misconfigured server) |
-| `POST /api/session/login` | `{login, token}` | `SessionInfo {id, login, name, email, mode, defaultBranch}` | 400 `BAD_REQUEST`, 401 `FORGE_REFUSED`, 403 `CSRF`, 502 `FORGE_UNAVAILABLE` |
+| `POST /api/session/login` | `{login, token}` | `SessionInfo {id, login, name, email, mode, defaultBranch}` | 400 `BAD_REQUEST`, 401 `FORGE_REFUSED`, 403 `CSRF`, 502 `FORGE_UNAVAILABLE`, 503 `SESSIONS_FULL{mode, limit}` (the session limits, §"Session and CSRF") |
 | `GET /api/session` | — | `SessionInfo` (+ `notice` while a removed workspace's notice stands) | 401 `UNAUTHENTICATED` |
 | `POST /api/session/logout` | — | 204 | — |
 | `POST /api/session/notice/dismiss` | — (drops a removed workspace's notice and with it the `409 WORKSPACE_EVICTED` refusal) | 204 | 401 `UNAUTHENTICATED` |
@@ -275,7 +297,8 @@ the served document drifts from the file — regenerate with
 The read endpoints (`files`, `explorer`, `search`, `scenarios`, `related`, `engine/*`, and the
 buffer-in / answer-out POSTs `analyse`, `cdt/*`, `run`) serve the session's working tree, else
 the anonymous snapshot when it is on, else `401 UNAUTHENTICATED` — decided by the security chain
-before the body is read. Every problem carries a `code`, Spring MVC's own included (`BAD_REQUEST`
+before the body is read. Every `401` of an endpoint that needs a session is `401 SESSION_EVICTED{mode,
+reason}` once after the session limits ended that session (§"Session and CSRF"). Every problem carries a `code`, Spring MVC's own included (`BAD_REQUEST`
 for an unreadable body or a mistyped parameter, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, …; `INTERNAL`
 and `IO_FAILED` with a generic text — the log has the details); `GET /api/engine/schema` answers
 `422 SCHEMA_INVALID` when the branch's schema file is not JSON. Content is UTF-8 text; `blob`

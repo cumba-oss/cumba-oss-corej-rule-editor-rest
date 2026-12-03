@@ -96,4 +96,13 @@
         <Bug pattern="J2EE_STORE_OF_NON_SERIALIZABLE_OBJECT_INTO_SESSION" />
     </Match>
 
+    <Match>
+        <!-- J2EE_STORE_OF_NON_SERIALIZABLE_OBJECT_INTO_SESSION: the same presence marker, bound by
+             an admitted login (PLAN-feature-rule-editor-session-limits): its reserved slot in the
+             ActiveSessions registry. Not Serializable for the reason above. -->
+        <Class name="net.cumba.corej.editor.session.ActiveSessions$Admission" />
+        <Method name="establish" />
+        <Bug pattern="J2EE_STORE_OF_NON_SERIALIZABLE_OBJECT_INTO_SESSION" />
+    </Match>
+
 </FindBugsFilter>

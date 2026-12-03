@@ -258,6 +258,42 @@ public final class Errors
 
 
     /**
+     * 503 — a login refused by the session limits (PLAN-feature-rule-editor-session-limits SLM-C6):
+     * the server already holds the most logged-in sessions of the mode it allows — for edit, none
+     * of them idle long enough to be evicted. No {@code Retry-After}: a slot frees at an unknown
+     * time.
+     *
+     * @param aMode
+     *            the mode the login asked for, {@code EDIT} or {@code READ_ONLY}
+     * @param aLimit
+     *            the limit met
+     */
+    public static EditorException sessionsFull(String aMode, int aLimit)
+    {
+        String what = "EDIT".equals(aMode)
+                ? "edit sessions (" + aLimit
+                        + "), and none has been idle long enough to be ended for yours"
+                : "read-only sessions (" + aLimit + ")";
+        return new EditorException(HttpStatus.SERVICE_UNAVAILABLE, "SESSIONS_FULL",
+                "The server holds the most " + what + ". Try again later or ask the administrator.",
+                Map.of("mode", aMode, "limit", aLimit));
+    }
+
+
+    /**
+     * 503 {@code SESSIONS_FULL} — the user's own sessions fill {@code max-sessions-per-user} and
+     * none can be ended for the new one (every other one is itself still logging in).
+     */
+    public static EditorException userSessionsFull(String aMode, int aLimit)
+    {
+        return new EditorException(HttpStatus.SERVICE_UNAVAILABLE, "SESSIONS_FULL",
+                "You already hold the most sessions one user may (" + aLimit
+                        + "), and each is still logging in. Try again shortly.",
+                Map.of("mode", aMode, "limit", aLimit));
+    }
+
+
+    /**
      * 409 — the server removed this user's workspace, and the write is stamped for another branch
      * than the one it was on: refused instead of silently landing elsewhere. The details carry the
      * branch to continue on.

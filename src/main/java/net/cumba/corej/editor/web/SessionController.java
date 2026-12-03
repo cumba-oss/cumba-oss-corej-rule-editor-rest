@@ -113,12 +113,17 @@ public class SessionController
      * @throws EditorException
      *             429 {@code RATE_LIMITED} beyond {@code editor.limits.logins-per-minute} per
      *             client (0 or less: no limit); 400 {@code BAD_REQUEST} for a missing or blank
-     *             login or token; 401 {@code FORGE_REFUSED}; 502 {@code FORGE_UNAVAILABLE}
+     *             login or token; 401 {@code FORGE_REFUSED}; 502 {@code FORGE_UNAVAILABLE}; 503
+     *             {@code SESSIONS_FULL} when the session limits refuse it
+     *             (PLAN-feature-rule-editor-session-limits; a session they end answers
+     *             {@code 401 SESSION_EVICTED} once, with its {@code mode} and {@code reason})
      */
     @PostMapping("/login")
     @Operation(summary = "Probe the forge with a personal access token and open a session; "
             + "the token decides the mode (edit needs push rights AND a pushable token); "
-            + "429 RATE_LIMITED beyond the per-client login limit; rotates the CSRF token")
+            + "429 RATE_LIMITED beyond the per-client login limit; 503 SESSIONS_FULL when the "
+            + "session limits refuse it (a session they end answers 401 SESSION_EVICTED once, "
+            + "with its mode and reason); rotates the CSRF token")
     public Dtos.SessionInfo login(@RequestBody Dtos.LoginRequest aRequest, HttpServletRequest aHttp,
             HttpServletResponse aResponse)
     {

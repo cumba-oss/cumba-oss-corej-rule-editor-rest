@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 import net.cumba.corej.editor.config.EditorProperties;
+import net.cumba.corej.editor.session.AccessMode;
 import net.cumba.corej.editor.session.ActiveSessions;
 import net.cumba.corej.editor.testing.RemoteRepo;
 import org.eclipse.jgit.api.CreateBranchCommand.SetupUpstreamMode;
@@ -102,7 +103,7 @@ class LegacyWorkspaceMigrationTest
         }
         legacy(root, LOGGED_IN);
         legacy(root, IDLE);
-        sessions.opened(live, LOGGED_IN);
+        sessions.opened(live, LOGGED_IN, AccessMode.EDIT);
 
         store = new SharedStore(props);
         tombstones = new EvictionTombstones(props);
@@ -281,7 +282,7 @@ class LegacyWorkspaceMigrationTest
         }
         assertTrue(Files.exists(service.directoryFor(IDLE)), "in use: kept");
         // its user logs in before the next pass: asked again under the lock, it stays
-        sessions.opened(new MockHttpSession(), IDLE);
+        sessions.opened(new MockHttpSession(), IDLE, AccessMode.EDIT);
         java.time.Instant before = java.time.Instant.now().minusSeconds(2);
         migration.migrate();
         assertTrue(Files.exists(service.directoryFor(IDLE)));

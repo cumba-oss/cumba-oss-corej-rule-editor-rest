@@ -39,10 +39,12 @@ import org.springframework.stereotype.Service;
  * rotated, the CSRF token rotated (security review INFO: {@code changeSessionId} keeps the
  * attributes, the pre-login token among them), the session lifetime raised from the short pre-login
  * one to {@code server.servlet.session.timeout} (security review L2), the token and the session's
- * view stored as transient session attributes, the session counted as a live one of its user
- * ({@link ActiveSessions}), and the principal saved in the security context. A user whose workspace
- * the server removed (a tombstone, {@link EvictionTombstones}) continues on the branch that
- * workspace was on, when the forge still has it.
+ * view stored as transient session attributes, the principal saved in the security context, and the
+ * session counted as a live one of its user and mode ({@link ActiveSessions}) — admitted by the
+ * session limits before any of that, its victims ended after it
+ * (PLAN-feature-rule-editor-session-limits). A user whose workspace the server removed (a
+ * tombstone, {@link EvictionTombstones}) continues on the branch that workspace was on, when the
+ * forge still has it.
  *
  * <p>
  * ⛔ A login creates NO workspace: a user without write access never costs the server a clone (the
@@ -77,6 +79,8 @@ public class LoginService
 
     private final Duration sessionTimeout;
 
+    private final Duration readOnlySessionTimeout;
+
     private final SecurityContextHolderStrategy holder = SecurityContextHolder
             .getContextHolderStrategy();
 
@@ -84,7 +88,8 @@ public class LoginService
      * Creates the service over the injected forge client, editor settings (the repository and its
      * configured default branch), shared store, live-session count, workspace tombstones, clock,
      * security-context and CSRF token stores, and the post-login session lifetime
-     * {@code server.servlet.session.timeout} (default eight hours).
+     * {@code server.servlet.session.timeout} (default eight hours) — of a read-only session
+     * {@code editor.limits.read-only-session-timeout} when that is set (SL-Q5).
      *
      * @throws IllegalArgumentException
      *             when the configured repository URL is refused
@@ -104,6 +109,8 @@ public class LoginService
         contexts = aContexts;
         csrfTokens = aCsrfTokens;
         sessionTimeout = aSessionTimeout;
+        readOnlySessionTimeout = aProperties.getLimits()
+                .effectiveReadOnlySessionTimeout(aSessionTimeout);
     }
 
 
@@ -116,7 +123,8 @@ public class LoginService
      *             the API's account, or is refused by the git endpoint; 502
      *             {@code FORGE_UNAVAILABLE} when the forge did not answer, the store's first fetch
      *             failed, or the repository lacks the default branch; 503 {@code WORKSPACE_BUSY}
-     *             when a running fetch of the store did not end in time
+     *             when a running fetch of the store did not end in time; 503 {@code SESSIONS_FULL}
+     *             when the session limits refuse the login ({@link ActiveSessions#admit})
      */
     public SessionUser login(ForgeCredentials aCredentials, HttpServletRequest aRequest,
             HttpServletResponse aResponse)
@@ -166,24 +174,42 @@ public class LoginService
         }
 
         HttpSession existing = aRequest.getSession(false);
-        if (existing != null)
+        // the session limits: decided and reserved before the session is established, so a
+        // refusal (503 SESSIONS_FULL) leaves the request's session exactly as it was
+        ActiveSessions.Admission admission = sessions.admit(user.id(), principal.mode(), existing);
+        boolean established = false;
+        try
         {
-            aRequest.changeSessionId();
+            if (existing != null)
+            {
+                aRequest.changeSessionId();
+            }
+            HttpSession session = aRequest.getSession(true);
+            Duration lifetime = write ? sessionTimeout : readOnlySessionTimeout;
+            session.setMaxInactiveInterval((int) Math.min(Integer.MAX_VALUE, lifetime.toSeconds()));
+            // a token the client saw before the login is worthless after it: the SPA re-fetches
+            csrfTokens.saveToken(null, aRequest, aResponse);
+            session.setAttribute(SessionCredentials.ATTRIBUTE, credentials);
+            session.setAttribute(SessionView.ATTRIBUTE, view);
+            Authentication auth = UsernamePasswordAuthenticationToken.authenticated(principal, null,
+                    List.of(new SimpleGrantedAuthority(write ? ROLE_EDIT : ROLE_READ)));
+            SecurityContext context = holder.createEmptyContext();
+            context.setAuthentication(auth);
+            holder.setContext(context);
+            contexts.saveContext(context, aRequest, aResponse);
+            admission.establish(session);
+            established = true;
         }
-        HttpSession session = aRequest.getSession(true);
-        session.setMaxInactiveInterval(
-                (int) Math.min(Integer.MAX_VALUE, sessionTimeout.toSeconds()));
-        // a token the client saw before the login is worthless after it: the SPA re-fetches
-        csrfTokens.saveToken(null, aRequest, aResponse);
-        session.setAttribute(SessionCredentials.ATTRIBUTE, credentials);
-        session.setAttribute(SessionView.ATTRIBUTE, view);
-        sessions.opened(session, user.id());
-        Authentication auth = UsernamePasswordAuthenticationToken.authenticated(principal, null,
-                List.of(new SimpleGrantedAuthority(write ? ROLE_EDIT : ROLE_READ)));
-        SecurityContext context = holder.createEmptyContext();
-        context.setAuthentication(auth);
-        holder.setContext(context);
-        contexts.saveContext(context, aRequest, aResponse);
+        finally
+        {
+            if (!established)
+            {
+                // the login failed after its admission: free the slot, restore the victims
+                admission.release();
+            }
+        }
+        // only now, and outside the registry's lock: the sessions this login ends
+        admission.evictVictims();
         return principal;
     }
 

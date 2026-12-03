@@ -2,12 +2,17 @@ package net.cumba.corej.editor.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.context.properties.bind.BindException;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
@@ -98,5 +103,86 @@ class EditorPropertiesBindingTest
         assertEquals(Duration.ofDays(30), p.getWorkspace().getRetentionClean());
         assertEquals(Duration.ofDays(7), p.getWorkspace().getRetentionWithWork(),
                 "the retention of unsaved work is not what the old key meant");
+    }
+
+
+    /**
+     * PLAN-feature-rule-editor-session-limits P1 (SLM-C5): the five session settings bind from the
+     * environment names the compose stacks pass.
+     */
+    @Test
+    void theSessionLimitsBindFromTheirEnvironmentNames()
+    {
+        Map<String, Object> environment = Map.ofEntries(
+                Map.entry("EDITOR_LIMITS_MAX_EDIT_SESSIONS", "20"),
+                Map.entry("EDITOR_LIMITS_MAX_READ_ONLY_SESSIONS", "100"),
+                Map.entry("EDITOR_LIMITS_MAX_SESSIONS_PER_USER", "3"),
+                Map.entry("EDITOR_LIMITS_READ_ONLY_SESSION_TIMEOUT", "PT1H"),
+                Map.entry("EDITOR_LIMITS_EVICT_IDLE_SESSION", "PT30M"));
+        EditorProperties.Limits l = new Binder(
+                ConfigurationPropertySources.from(new SystemEnvironmentPropertySource(
+                        StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, environment)))
+                                .bind("editor", EditorProperties.class).get().getLimits();
+
+        assertEquals(20, l.getMaxEditSessions());
+        assertEquals(100, l.getMaxReadOnlySessions());
+        assertEquals(3, l.getMaxSessionsPerUser());
+        assertEquals(Duration.ofHours(1), l.getReadOnlySessionTimeout());
+        assertEquals(Duration.ofHours(1), l.effectiveReadOnlySessionTimeout(Duration.ofHours(8)));
+        assertEquals(Duration.ofMinutes(30), l.getEvictIdleSession());
+    }
+
+
+    /**
+     * SL-Q2 (a): unlimited until configured; SLM-C5: an unset or {@code 0} read-only timeout
+     * follows {@code server.servlet.session.timeout}, whatever that is, so a read-only session
+     * never outlives an edit session.
+     */
+    @Test
+    void theSessionLimitsDefaultToNoLimitAndTheServerTimeout()
+    {
+        EditorProperties.Limits unset = new EditorProperties().getLimits();
+        assertEquals(0, unset.getMaxEditSessions());
+        assertEquals(0, unset.getMaxReadOnlySessions());
+        assertEquals(0, unset.getMaxSessionsPerUser());
+        assertEquals(Duration.ofMinutes(15), unset.getEvictIdleSession());
+        assertEquals(Duration.ofHours(8),
+                unset.effectiveReadOnlySessionTimeout(Duration.ofHours(8)));
+        assertEquals(Duration.ofHours(2),
+                unset.effectiveReadOnlySessionTimeout(Duration.ofHours(2)),
+                "a lowered server timeout lowers the read-only one too");
+
+        EditorProperties.Limits zero = new Binder(new MapConfigurationPropertySource(
+                Map.of("editor.limits.read-only-session-timeout", "0")))
+                        .bind("editor", EditorProperties.class).get().getLimits();
+        assertEquals(Duration.ZERO, zero.getReadOnlySessionTimeout());
+        assertEquals(Duration.ofHours(3),
+                zero.effectiveReadOnlySessionTimeout(Duration.ofHours(3)));
+    }
+
+
+    /** SLM-C5: a negative session setting fails the binding, and with it the start. */
+    @ParameterizedTest
+    @ValueSource(strings =
+    {
+            "max-edit-sessions=-1", "max-read-only-sessions=-1", "max-sessions-per-user=-2",
+            "read-only-session-timeout=-PT1M", "evict-idle-session=-PT1S"
+    })
+    void aNegativeSessionSettingRefusesTheStart(String aSetting)
+    {
+        String[] kv = aSetting.split("=", 2);
+        BindException refused = assertThrows(BindException.class,
+                () -> new Binder(
+                        new MapConfigurationPropertySource(Map.of("editor.limits." + kv[0], kv[1])))
+                                .bind("editor", EditorProperties.class));
+        Throwable cause = refused;
+        while (cause.getCause() != null)
+        {
+            cause = cause.getCause();
+        }
+        assertTrue(
+                cause instanceof IllegalArgumentException
+                        && cause.getMessage().contains("editor.limits." + kv[0]),
+                "the refusal names the key: " + cause);
     }
 }

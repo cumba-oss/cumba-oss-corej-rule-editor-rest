@@ -804,7 +804,11 @@ public class EditorProperties
     /**
      * {@code editor.limits.*} — the size limits on analysed and run buffers (§5.8.5) and on request
      * bodies, the workspace lock wait, the login rate and the pre-login session lifetime (security
-     * review M1, M2, L2, L9).
+     * review M1, M2, L2, L9), and the caps on concurrent logged-in sessions
+     * (PLAN-feature-rule-editor-session-limits SLM-C5: per mode server-wide, per user, the
+     * read-only session lifetime and the idle time before an edit session may be evicted). Every
+     * session setting is read at startup and refused when negative: the binding fails, and with it
+     * the start.
      */
     public static class Limits
     {
@@ -818,6 +822,38 @@ public class EditorProperties
         private int loginsPerMinute = 10;
 
         private Duration preLoginSessionTimeout = Duration.ofMinutes(15);
+
+        private int maxEditSessions;
+
+        private int maxReadOnlySessions;
+
+        private int maxSessionsPerUser;
+
+        private Duration readOnlySessionTimeout = Duration.ZERO;
+
+        private Duration evictIdleSession = Duration.ofMinutes(15);
+
+        private static int cap(String aKey, int aValue)
+        {
+            if (aValue < 0)
+            {
+                throw new IllegalArgumentException(
+                        "editor.limits." + aKey + " must be 0 (no limit) or more, not " + aValue);
+            }
+            return aValue;
+        }
+
+
+        private static Duration notNegative(String aKey, Duration aValue)
+        {
+            if (aValue.isNegative())
+            {
+                throw new IllegalArgumentException(
+                        "editor.limits." + aKey + " must not be negative, not " + aValue);
+            }
+            return aValue;
+        }
+
 
         public int getMaxBufferBytes()
         {
@@ -895,6 +931,104 @@ public class EditorProperties
         public void setPreLoginSessionTimeout(Duration aPreLoginSessionTimeout)
         {
             preLoginSessionTimeout = aPreLoginSessionTimeout;
+        }
+
+
+        /**
+         * {@code max-edit-sessions}: the most logged-in edit sessions the server holds at once; 0
+         * (the default) = no limit. At the limit a new edit login evicts the least recently used
+         * edit session idle for at least {@link #getEvictIdleSession()}, or is refused with
+         * {@code 503 SESSIONS_FULL} when none is idle.
+         */
+        public int getMaxEditSessions()
+        {
+            return maxEditSessions;
+        }
+
+
+        public void setMaxEditSessions(int aMaxEditSessions)
+        {
+            maxEditSessions = cap("max-edit-sessions", aMaxEditSessions);
+        }
+
+
+        /**
+         * {@code max-read-only-sessions}: the most logged-in read-only sessions the server holds at
+         * once; 0 (the default) = no limit. At the limit a new read-only login is refused with
+         * {@code 503 SESSIONS_FULL}.
+         */
+        public int getMaxReadOnlySessions()
+        {
+            return maxReadOnlySessions;
+        }
+
+
+        public void setMaxReadOnlySessions(int aMaxReadOnlySessions)
+        {
+            maxReadOnlySessions = cap("max-read-only-sessions", aMaxReadOnlySessions);
+        }
+
+
+        /**
+         * {@code max-sessions-per-user}: the most logged-in sessions one user holds at once, both
+         * modes together; 0 (the default) = no limit. At the limit the user's own least recently
+         * used other session is evicted.
+         */
+        public int getMaxSessionsPerUser()
+        {
+            return maxSessionsPerUser;
+        }
+
+
+        public void setMaxSessionsPerUser(int aMaxSessionsPerUser)
+        {
+            maxSessionsPerUser = cap("max-sessions-per-user", aMaxSessionsPerUser);
+        }
+
+
+        /**
+         * {@code read-only-session-timeout}: the idle lifetime of a read-only session; 0 (the
+         * default) = {@code server.servlet.session.timeout}, the lifetime of an edit session. Read
+         * through {@link #effectiveReadOnlySessionTimeout(Duration)}.
+         */
+        public Duration getReadOnlySessionTimeout()
+        {
+            return readOnlySessionTimeout;
+        }
+
+
+        public void setReadOnlySessionTimeout(Duration aReadOnlySessionTimeout)
+        {
+            readOnlySessionTimeout = notNegative("read-only-session-timeout",
+                    aReadOnlySessionTimeout);
+        }
+
+
+        /**
+         * The idle lifetime of a read-only session in force: the configured one, else (0) the
+         * server's session timeout {@code aServerTimeout}, so an unconfigured read-only session
+         * never outlives an edit session.
+         */
+        public Duration effectiveReadOnlySessionTimeout(Duration aServerTimeout)
+        {
+            return readOnlySessionTimeout.isZero() ? aServerTimeout : readOnlySessionTimeout;
+        }
+
+
+        /**
+         * {@code evict-idle-session}: how long an edit session must have made no request before a
+         * new edit login at {@link #getMaxEditSessions()} may evict it (default 15 minutes): an
+         * active author is never thrown out by another.
+         */
+        public Duration getEvictIdleSession()
+        {
+            return evictIdleSession;
+        }
+
+
+        public void setEvictIdleSession(Duration aEvictIdleSession)
+        {
+            evictIdleSession = notNegative("evict-idle-session", aEvictIdleSession);
         }
     }
 

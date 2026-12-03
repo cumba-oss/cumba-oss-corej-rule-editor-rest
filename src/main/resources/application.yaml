@@ -278,6 +278,24 @@ editor:
     # The lifetime of a session nobody has logged in to yet (GET /api/session/csrf creates it,
     # security review L2); the login raises it to server.servlet.session.timeout.
     pre-login-session-timeout: PT15M
+    # Concurrent logged-in sessions (PLAN-feature-rule-editor-session-limits). Only logged-in
+    # sessions count: pre-login sessions and anonymous reads never do. 0 = no limit (the default).
+    # Read-only logins beyond max-read-only-sessions answer 503 SESSIONS_FULL. Edit logins beyond
+    # max-edit-sessions evict the least recently used edit session idle for at least
+    # evict-idle-session, else answer 503 SESSIONS_FULL (an active author is never thrown out). A
+    # user beyond max-sessions-per-user (both modes together) loses their own least recently used
+    # other session. An evicted session's next call answers 401 SESSION_EVICTED; the SPA keeps its
+    # buffers and asks for the token again. Evicting an author's last session makes them away, so
+    # their workspace follows the editor.workspace eviction and retention rules, as after a timeout.
+    max-edit-sessions: 0
+    max-read-only-sessions: 0
+    max-sessions-per-user: 0
+    # The idle lifetime of a read-only session, so abandoned ones free their slot sooner; 0 =
+    # server.servlet.session.timeout (the edit sessions' lifetime).
+    read-only-session-timeout: 0
+    # How long an edit session must have made no request before an edit login at the cap may
+    # evict it.
+    evict-idle-session: PT15M
 
 logging:
   level:
