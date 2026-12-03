@@ -39,6 +39,14 @@ class TomcatLikeSession implements HttpSession
 
     private volatile int maxInactiveInterval;
 
+    /**
+     * Runs inside {@link #setAttribute} after the new value is bound and before it is stored —
+     * where Tomcat's {@code expire()} can take its snapshot of the attributes and miss it.
+     */
+    volatile Runnable afterBindHook = () ->
+    {
+    };
+
     /** Runs inside {@link #getLastAccessedTime()} before it answers. */
     volatile Runnable lastAccessHook = () ->
     {
@@ -145,6 +153,7 @@ class TomcatLikeSession implements HttpSession
         {
             l.valueBound(new HttpSessionBindingEvent(this, aName, aValue));
         }
+        afterBindHook.run();
         Object old = attributes.put(aName, aValue);
         if (old != aValue && old instanceof HttpSessionBindingListener l)
         {

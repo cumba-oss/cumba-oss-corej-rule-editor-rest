@@ -206,12 +206,15 @@ anonymous reads never do:
 | `max-read-only-sessions` | `0` (no limit) | a read-only login at the cap answers `503 SESSIONS_FULL` |
 | `max-sessions-per-user` | `0` (no limit) | both modes together; a user at the cap loses their own least recently used other session (`503 SESSIONS_FULL` only while every other one is itself still logging in) |
 | `read-only-session-timeout` | `0` = `server.servlet.session.timeout` | the idle lifetime of a read-only session, so abandoned ones free their slot sooner |
-| `evict-idle-session` | `PT15M` | how long an edit session must have made no request before an edit login at the cap may end it |
+| `evict-idle-session` | `PT15M` | how long since an edit session's last request ended (the container's last access) before an edit login at the cap may end it |
 
-A negative value refuses the start. `503 SESSIONS_FULL` carries `mode` (`EDIT` / `READ_ONLY`)
+A negative value refuses the start. Whenever `max-edit-sessions` is set, set
+`max-sessions-per-user` too: without it one author's tabs can fill the edit cap, and each further
+login of theirs ends another author's idle session. `503 SESSIONS_FULL` carries `mode` (`EDIT` / `READ_ONLY`)
 and `limit`, and no `Retry-After` (a slot frees at an unknown time). An ended session's next
 request that needs a session answers `401 SESSION_EVICTED` once (`mode`, `reason`: `USER_LIMIT`
-or `EDIT_LIMIT`), then `401 UNAUTHENTICATED`; `GET /api/session/csrf`, the login, `GET /api/info`
+or `EDIT_LIMIT`) — also when that request is a mutating one whose CSRF token died with the
+session — then `401 UNAUTHENTICATED`; `GET /api/session/csrf`, the login, `GET /api/info`
 and anonymous reads never see it, so a stale cookie never blocks the re-login. The SPA treats it
 like an expired session: its buffers are kept and it asks for the token again. ⚠ Ending an
 author's last session makes them *away*, so their workspace becomes eligible for eviction and

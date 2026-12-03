@@ -201,6 +201,48 @@ class SessionLimitsApiTest
     }
 
 
+    /**
+     * T2 lane 1 MEDIUM-1: the evicted client's first call is usually a mutating one (the SPA
+     * analyses as the author types) carrying the dead session's CSRF token — it fails the CSRF
+     * check before the entry point, and still answers SESSION_EVICTED once. A login with the stale
+     * token keeps its 403 CSRF and consumes nothing (M1).
+     */
+    @Test
+    void anEvictedClientsStaleCsrfTokenIsToldSessionEvicted() throws Exception
+    {
+        ApiTestSupport.Account author = account(forge, true, false);
+        MockHttpSession evicted = login(author);
+        String staleToken = csrf(mvc, evicted);
+        String evictedId = evicted.getId();
+        login(account(forge, true, false));
+        login(account(forge, true, false));
+        assertTrue(evicted.isInvalid());
+
+        MvcResult staleLogin = mvc
+                .perform(post("/api/session/login").with(freshClient()).with(staleCookie(evictedId))
+                        .session(new MockHttpSession()).header(CSRF_HEADER, staleToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"login\":\""
+                                + author.login() + "\",\"token\":\"" + author.token() + "\"}"))
+                .andReturn();
+        assertEquals(403, staleLogin.getResponse().getStatus());
+        assertEquals("CSRF", body(staleLogin).path("code").asString());
+
+        MvcResult analyse = mvc.perform(post("/api/analyse").with(staleCookie(evictedId))
+                .session(new MockHttpSession()).header(CSRF_HEADER, staleToken)
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andReturn();
+        assertEquals(401, analyse.getResponse().getStatus());
+        JsonNode problem = body(analyse);
+        assertEquals("SESSION_EVICTED", problem.path("code").asString());
+        assertEquals("EDIT_LIMIT", problem.path("reason").asString());
+
+        MvcResult again = mvc.perform(post("/api/analyse").with(staleCookie(evictedId))
+                .session(new MockHttpSession()).header(CSRF_HEADER, staleToken)
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andReturn();
+        assertEquals(403, again.getResponse().getStatus(), "told once");
+        assertEquals("CSRF", body(again).path("code").asString());
+    }
+
+
     /** RV-Q42-Q43 M1: the stale cookie reaches no tombstone on the permitAll paths. */
     @Test
     void aStaleCookieNeverBlocksTheRelogin() throws Exception

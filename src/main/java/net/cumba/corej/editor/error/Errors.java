@@ -281,6 +281,20 @@ public final class Errors
 
 
     /**
+     * 401 {@code SESSION_EVICTED} — a login on a session that another login's admission has just
+     * chosen as its victim and is ending (PLAN-feature-rule-editor-session-limits, T2 fold): the
+     * client logs in again on a fresh session. The entry point's 401 for a request of an ended
+     * session is written by {@code SecurityConfig}.
+     */
+    public static EditorException sessionEvicted(String aMode, String aReason)
+    {
+        return new EditorException(HttpStatus.UNAUTHORIZED, "SESSION_EVICTED",
+                "the server is ending this session at its session limit; log in again",
+                Map.of("mode", aMode, "reason", aReason));
+    }
+
+
+    /**
      * 503 {@code SESSIONS_FULL} — the user's own sessions fill {@code max-sessions-per-user} and
      * none can be ended for the new one (every other one is itself still logging in).
      */

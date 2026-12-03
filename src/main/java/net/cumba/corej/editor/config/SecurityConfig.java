@@ -77,6 +77,9 @@ public class SecurityConfig
             "/api/engine/schema", "/api/engine/ct"
     };
 
+    /** The login; open, and never answered with a session-limit tombstone. */
+    static final String LOGIN_PATH = "/api/session/login";
+
     /** The engine's read-only POSTs: a buffer in, an analysis / a grid / a verdict out. */
     static final String[] READ_POSTS =
     {
@@ -183,13 +186,12 @@ public class SecurityConfig
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint(
                                 (req, resp, ex) -> unauthenticated(req, resp, aEvicted))
-                        .accessDeniedHandler(deniedHandler()))
+                        .accessDeniedHandler(deniedHandler(aEvicted)))
                 .authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.GET, "/api/info", "/api/session/csrf",
                                 "/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html",
                                 "/swagger-ui/**")
-                        .permitAll().requestMatchers(HttpMethod.POST, "/api/session/login")
-                        .permitAll()
+                        .permitAll().requestMatchers(HttpMethod.POST, LOGIN_PATH).permitAll()
                         // Reads: a session, or the anonymous snapshot while it is served —
                         // decided before the body is read; CSRF still applies to the POSTs.
                         .requestMatchers(HttpMethod.GET, READ_GETS).access(readers)
@@ -214,14 +216,7 @@ public class SecurityConfig
                 .take(aRequest.getRequestedSessionId());
         if (eviction.isPresent())
         {
-            EvictedSessions.Eviction e = eviction.get();
-            String why = e.reason() == EvictedSessions.Reason.USER_LIMIT
-                    ? "you opened more sessions than one user may hold at once"
-                    : "it was idle when another author logged in at the server's limit of edit "
-                            + "sessions";
-            problem(aResponse, HttpStatus.UNAUTHORIZED, "SESSION_EVICTED",
-                    "the server ended this session: " + why + ". Log in again to continue",
-                    Map.of("mode", e.mode().name(), "reason", e.reason().name()));
+            evicted(aResponse, eviction.get());
         }
         else
         {
@@ -231,15 +226,44 @@ public class SecurityConfig
     }
 
 
-    private static AccessDeniedHandler deniedHandler()
+    private static void evicted(HttpServletResponse aResponse, EvictedSessions.Eviction aEviction)
+        throws IOException
+    {
+        String why = aEviction.reason() == EvictedSessions.Reason.USER_LIMIT
+                ? "you opened more sessions than one user may hold at once"
+                : "it was idle when another author logged in at the server's limit of edit "
+                        + "sessions";
+        problem(aResponse, HttpStatus.UNAUTHORIZED, "SESSION_EVICTED",
+                "the server ended this session: " + why + ". Log in again to continue",
+                Map.of("mode", aEviction.mode().name(), "reason", aEviction.reason().name()));
+    }
+
+
+    /**
+     * The 403s: {@code CSRF} for a missing or invalid token, {@code FORBIDDEN} otherwise. A CSRF
+     * failure of a client whose session the session limits ended — its cached token belonged to
+     * that session, so its first mutating request fails here, before the entry point (Q42 T2, lane
+     * 1 M1) — answers {@code 401 SESSION_EVICTED} once instead; never on the login itself, so a
+     * stale cookie never blocks the re-login (RV-Q42-Q43 M1).
+     */
+    private static AccessDeniedHandler deniedHandler(EvictedSessions aEvicted)
     {
         return (req, resp, ex) ->
         {
             if (ex instanceof CsrfException)
             {
-                problem(resp, HttpStatus.FORBIDDEN, "CSRF",
-                        "missing or invalid CSRF token: GET /api/session/csrf and send it as "
-                                + "X-CSRF-TOKEN");
+                Optional<EvictedSessions.Eviction> eviction = isLogin(req) ? Optional.empty()
+                        : aEvicted.take(req.getRequestedSessionId());
+                if (eviction.isPresent())
+                {
+                    evicted(resp, eviction.get());
+                }
+                else
+                {
+                    problem(resp, HttpStatus.FORBIDDEN, "CSRF",
+                            "missing or invalid CSRF token: GET /api/session/csrf and send it as "
+                                    + "X-CSRF-TOKEN");
+                }
             }
             else
             {
@@ -248,6 +272,13 @@ public class SecurityConfig
                 problem(resp, HttpStatus.FORBIDDEN, "FORBIDDEN", String.valueOf(ex.getMessage()));
             }
         };
+    }
+
+
+    private static boolean isLogin(HttpServletRequest aRequest)
+    {
+        String path = aRequest.getRequestURI().substring(aRequest.getContextPath().length());
+        return LOGIN_PATH.equals(path);
     }
 
 

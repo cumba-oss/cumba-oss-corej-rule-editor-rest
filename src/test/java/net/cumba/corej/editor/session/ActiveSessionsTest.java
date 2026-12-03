@@ -411,8 +411,90 @@ class ActiveSessionsTest
         TomcatLikeSession third = login(sessions, 3, AccessMode.EDIT, NOW);
         assertFalse(idle.isValid(), "the readable idle session was the victim");
         assertTrue(dying.isValid(), "the dying one was never chosen");
+        assertTrue(sessions.away(1), "an invalid session is dropped: a dead session is away");
         assertTrue(third.isValid());
         assertConsistent(sessions, 1, 2, 3);
+    }
+
+
+    /**
+     * T2 lane 1 MEDIUM-2: a re-login on a session another login's admission has just chosen as its
+     * victim is answered SESSION_EVICTED — not admitted as a new login that ends yet another one.
+     */
+    @Test
+    void aReloginOnASessionBeingEvictedIsTold()
+    {
+        ActiveSessions sessions = caps(0, 0, 1);
+        TomcatLikeSession first = login(sessions, 7, AccessMode.EDIT, ACTIVE);
+        ActiveSessions.Admission second = sessions.admit(7, AccessMode.EDIT, null);
+        EditorException told = assertThrows(EditorException.class,
+                () -> sessions.admit(7, AccessMode.EDIT, first));
+        assertEquals(HttpStatus.UNAUTHORIZED, told.status());
+        assertEquals("SESSION_EVICTED", told.code());
+        assertEquals("USER_LIMIT", told.details().get("reason"));
+        TomcatLikeSession other = new TomcatLikeSession(NOW);
+        second.establish(other);
+        second.evictVictims();
+        assertFalse(first.isValid());
+        assertTrue(other.isValid());
+        assertEquals(1, sessions.live(7));
+        assertConsistent(sessions, 7);
+    }
+
+
+    /**
+     * T2 lane 1 MEDIUM-2: Tomcat's setAttribute is not atomic with expire(): a session expired
+     * between the slot's binding and its storing never unbinds it. The admission notices and does
+     * not count it — else the user stays present (their workspace never evicted) until a restart.
+     */
+    @Test
+    void aSessionExpiredWhileItsSlotIsBoundIsNotCounted()
+    {
+        ActiveSessions sessions = caps(0, 0, 0);
+        TomcatLikeSession session = new TomcatLikeSession(NOW);
+        session.afterBindHook = session::invalidate;
+        ActiveSessions.Admission admission = sessions.admit(7, AccessMode.EDIT, null);
+        admission.establish(session);
+        admission.evictVictims();
+        assertFalse(session.isValid());
+        assertTrue(sessions.away(7), "the dead session's slot is not counted");
+        assertEquals(0, sessions.size());
+    }
+
+
+    /** T2 lane 1 LOW-1: a released admission restores a victim only where its cap has room. */
+    @Test
+    void aReleaseNeverExceedsACap()
+    {
+        ActiveSessions sessions = caps(0, 1, 1);
+        TomcatLikeSession reading = login(sessions, 7, AccessMode.READ_ONLY, ACTIVE);
+        String readingId = reading.getId();
+        ActiveSessions.Admission edit = sessions.admit(7, AccessMode.EDIT, null);
+        assertEquals(1, edit.victimCount(), "the user's read-only session is its per-user victim");
+        TomcatLikeSession other = login(sessions, 8, AccessMode.READ_ONLY, NOW); // took the slot
+
+        edit.release(); // the edit login failed after its admission
+        assertFalse(reading.isValid(), "no room to restore it: it is ended as planned");
+        assertEquals(1, sessions.live(AccessMode.READ_ONLY), "the read-only cap holds");
+        assertTrue(other.isValid());
+        assertEquals(Reason.USER_LIMIT, evicted.take(readingId).orElseThrow().reason());
+        assertConsistent(sessions, 7, 8);
+    }
+
+
+    /** T2 lane 1 NIT-1: a victim that ended by itself before its eviction is told it expired. */
+    @Test
+    void aVictimThatEndsByItselfLosesItsTombstone()
+    {
+        ActiveSessions sessions = caps(1, 0, 0);
+        TomcatLikeSession idle = login(sessions, 1, AccessMode.EDIT, IDLE);
+        String idleId = idle.getId();
+        ActiveSessions.Admission admission = sessions.admit(2, AccessMode.EDIT, null);
+        idle.invalidate(); // its own timeout, between the admission and the eviction
+        admission.establish(new TomcatLikeSession(NOW));
+        admission.evictVictims();
+        assertEquals(Optional.empty(), evicted.take(idleId));
+        assertConsistent(sessions, 1, 2);
     }
 
 

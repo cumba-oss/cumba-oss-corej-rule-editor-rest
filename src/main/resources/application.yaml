@@ -293,8 +293,9 @@ editor:
     # The idle lifetime of a read-only session, so abandoned ones free their slot sooner; 0 =
     # server.servlet.session.timeout (the edit sessions' lifetime).
     read-only-session-timeout: 0
-    # How long an edit session must have made no request before an edit login at the cap may
-    # evict it.
+    # How long since an edit session's last request ended (the container's last access) before an
+    # edit login at the cap may evict it. Set max-sessions-per-user whenever max-edit-sessions is
+    # set: without it one author's tabs can fill the edit cap and end other authors' idle sessions.
     evict-idle-session: PT15M
 
 logging:

@@ -108,6 +108,9 @@ public final class ActiveSessions
         /** The session it is bound to; null until then. Guarded by {@link #lock}. */
         private @Nullable HttpSession session;
 
+        /** Why it was evicted, once it is {@link State#EVICTED}. Guarded by {@link #lock}. */
+        private @Nullable Reason evictedFor;
+
         Presence(long aUserId, AccessMode aMode, State aState)
         {
             userId = aUserId;
@@ -168,8 +171,6 @@ public final class ActiveSessions
 
         private final List<Victim> victims;
 
-        private boolean victimsEvicted;
-
         private Admission(Presence aSlot, @Nullable Presence aReplaced, List<Victim> aVictims)
         {
             slot = aSlot;
@@ -178,10 +179,26 @@ public final class ActiveSessions
         }
 
 
-        /** Binds the reserved slot to the established session: it counts until the session ends. */
+        /**
+         * Binds the reserved slot to the established session: it counts until the session ends. A
+         * session expired while the slot was being bound is not counted: the container's unbinding
+         * walks the attributes it saw when it began, which may not include this one.
+         */
         public void establish(HttpSession aSession)
         {
             aSession.setAttribute(ATTRIBUTE, slot);
+            try
+            {
+                aSession.getLastAccessedTime();
+            }
+            catch (IllegalStateException expired)
+            {
+                synchronized (lock)
+                {
+                    entries.remove(slot);
+                    slot.state = State.GONE;
+                }
+            }
         }
 
 
@@ -191,10 +208,6 @@ public final class ActiveSessions
          */
         public void evictVictims()
         {
-            synchronized (lock)
-            {
-                victimsEvicted = true;
-            }
             for (Victim v : victims)
             {
                 LOG.info("session limit: ended a {} session of user {} ({})", v.presence().mode,
@@ -203,21 +216,26 @@ public final class ActiveSessions
                 {
                     v.session().invalidate();
                 }
-                catch (IllegalStateException ignored)
+                catch (IllegalStateException ended)
                 {
-                    // it timed out or was logged out meanwhile: the slot is free all the same
+                    // it timed out or was logged out meanwhile: the slot is free all the same, and
+                    // its client is told it expired, not that it was evicted
+                    evicted.forget(v.sessionId());
                 }
             }
         }
 
 
         /**
-         * Undoes the admission when the login failed after it: the reserved slot is freed, a
-         * replaced slot and every victim not yet invalidated count again, and their tombstones are
-         * removed. Nothing a victim's own end already did is undone.
+         * Undoes the admission when the login failed after it: the reserved slot is freed; a
+         * replaced slot and every victim not yet invalidated count again where their mode and user
+         * still have room — another login may have taken the freed slot meanwhile, and a cap is
+         * never exceeded — else they are ended after the lock as planned. A victim that ended by
+         * itself meanwhile loses its tombstone (its client is told it expired).
          */
         public void release()
         {
+            List<HttpSession> toEnd = new ArrayList<>();
             synchronized (lock)
             {
                 if (slot.state == State.RESERVED)
@@ -225,22 +243,50 @@ public final class ActiveSessions
                     entries.remove(slot);
                     slot.state = State.GONE;
                 }
-                if (replaced != null && replaced.state == State.SUPERSEDED)
+                Presence old = replaced;
+                HttpSession oldSession = old == null ? null : old.session;
+                if (old != null && old.state == State.SUPERSEDED && oldSession != null)
                 {
-                    replaced.state = State.LIVE;
-                    entries.add(replaced);
-                }
-                if (!victimsEvicted)
-                {
-                    for (Victim v : victims)
+                    if (hasRoom(old))
                     {
-                        if (v.presence().state == State.EVICTED)
-                        {
-                            v.presence().state = State.LIVE;
-                            entries.add(v.presence());
-                            evicted.forget(v.sessionId());
-                        }
+                        old.state = State.LIVE;
+                        entries.add(old);
                     }
+                    else
+                    {
+                        toEnd.add(oldSession);
+                    }
+                }
+                for (Victim v : victims)
+                {
+                    Presence p = v.presence();
+                    if (p.state != State.EVICTED)
+                    {
+                        evicted.forget(v.sessionId());
+                    }
+                    else if (hasRoom(p))
+                    {
+                        p.state = State.LIVE;
+                        p.evictedFor = null;
+                        entries.add(p);
+                        evicted.forget(v.sessionId());
+                    }
+                    else
+                    {
+                        toEnd.add(v.session());
+                    }
+                }
+            }
+            for (HttpSession s : toEnd)
+            {
+                try
+                {
+                    s.invalidate();
+                }
+                catch (IllegalStateException ended)
+                {
+                    // ended meanwhile: nothing left to end
+                    LOG.debug("session limit: a session to end had ended already");
                 }
             }
         }
@@ -311,7 +357,9 @@ public final class ActiveSessions
      * @param aExisting
      *            the request's current session, or null
      * @throws net.cumba.corej.editor.error.EditorException
-     *             503 {@code SESSIONS_FULL} when a cap refuses the login; then nothing changed
+     *             503 {@code SESSIONS_FULL} when a cap refuses the login; 401
+     *             {@code SESSION_EVICTED} when {@code aExisting} was just chosen as another login's
+     *             victim and is being ended; then nothing changed
      */
     public Admission admit(long aUserId, AccessMode aMode, @Nullable HttpSession aExisting)
     {
@@ -319,6 +367,14 @@ public final class ActiveSessions
         long now = clock.millis();
         synchronized (lock)
         {
+            if (current instanceof Presence p && p.state == State.EVICTED)
+            {
+                // this session was just chosen as a victim and is about to be ended: a re-login
+                // on it must not count as a new login that ends yet another session
+                Reason why = p.evictedFor;
+                throw Errors.sessionEvicted(p.mode.name(),
+                        why == null ? Reason.USER_LIMIT.name() : why.name());
+            }
             Presence own = current instanceof Presence p && entries.contains(p) ? p : null;
             List<Victim> victims = new ArrayList<>();
             if (own == null || own.userId != aUserId || own.mode != aMode)
@@ -336,6 +392,7 @@ public final class ActiveSessions
             {
                 entries.remove(v.presence());
                 v.presence().state = State.EVICTED;
+                v.presence().evictedFor = v.reason();
                 evicted.add(v.sessionId(), v.presence().mode, v.reason());
             }
             return new Admission(slot, own, victims);
@@ -353,6 +410,7 @@ public final class ActiveSessions
         // the counted entries: every entry but the replaced own one and the dying (a session whose
         // last access cannot be read is being expired); a LIVE one with its session and last access
         List<Counted> counted = new ArrayList<>();
+        List<Presence> dying = new ArrayList<>();
         for (Presence p : entries)
         {
             HttpSession session = p.session;
@@ -366,15 +424,22 @@ public final class ActiveSessions
                 {
                     counted.add(new Counted(p, session, session.getLastAccessedTime()));
                 }
-                catch (IllegalStateException ignored)
+                catch (IllegalStateException ended)
                 {
-                    // being expired: neither counted nor chosen
+                    // invalid: being expired, or expired while bound (its unbinding missed it) —
+                    // neither counted nor chosen, and dropped: a dead session is away
+                    dying.add(p);
                 }
             }
             else
             {
                 counted.add(new Counted(p, null, 0));
             }
+        }
+        for (Presence p : dying)
+        {
+            entries.remove(p);
+            p.state = State.GONE;
         }
         Comparator<Counted> leastRecentlyUsed = Comparator.comparingLong(Counted::lastAccess);
         // (ii) the per-user cap: the user's own least recently used other sessions, either mode
@@ -419,6 +484,16 @@ public final class ActiveSessions
                 idle.forEach(c -> aVictims.add(c.victim(Reason.EDIT_LIMIT)));
             }
         }
+    }
+
+
+    /** Whether {@code aPresence} may count again without exceeding a cap (lock held). */
+    private boolean hasRoom(Presence aPresence)
+    {
+        int cap = aPresence.mode == AccessMode.EDIT ? maxEdit : maxReadOnly;
+        long sameMode = entries.stream().filter(p -> p.mode == aPresence.mode).count();
+        long sameUser = entries.stream().filter(p -> p.userId == aPresence.userId).count();
+        return (cap == 0 || sameMode < cap) && (maxPerUser == 0 || sameUser < maxPerUser);
     }
 
 

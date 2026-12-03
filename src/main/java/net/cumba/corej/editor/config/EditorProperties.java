@@ -1016,7 +1016,8 @@ public class EditorProperties
 
 
         /**
-         * {@code evict-idle-session}: how long an edit session must have made no request before a
+         * {@code evict-idle-session}: how long since an edit session's last request ended (the
+         * container's last access time, which a request still running does not refresh) before a
          * new edit login at {@link #getMaxEditSessions()} may evict it (default 15 minutes): an
          * active author is never thrown out by another.
          */
