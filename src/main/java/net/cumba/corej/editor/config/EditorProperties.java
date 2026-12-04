@@ -629,6 +629,8 @@ public class EditorProperties
 
         private Duration anonymousTimeout = Duration.ofSeconds(20);
 
+        private Duration anonymousExportTimeout = Duration.ofSeconds(60);
+
         public String getMaxHeap()
         {
             return maxHeap;
@@ -797,6 +799,23 @@ public class EditorProperties
         public void setAnonymousTimeout(Duration aAnonymousTimeout)
         {
             anonymousTimeout = aAnonymousTimeout;
+        }
+
+
+        /**
+         * The wall-clock timeout of an anonymous package export's worker (owner 2026-12-04, Q43):
+         * an export assembles whole families, a whole-corpus export measured 21–23 s, so it is not
+         * bounded by the anonymous run timeout. Default 60 s, the signed-in run timeout's.
+         */
+        public Duration getAnonymousExportTimeout()
+        {
+            return anonymousExportTimeout;
+        }
+
+
+        public void setAnonymousExportTimeout(Duration aAnonymousExportTimeout)
+        {
+            anonymousExportTimeout = aAnonymousExportTimeout;
         }
     }
 

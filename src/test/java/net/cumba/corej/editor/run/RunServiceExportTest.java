@@ -3,6 +3,7 @@ package net.cumba.corej.editor.run;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -177,6 +178,56 @@ class RunServiceExportTest
             slot.close();
             assertEquals(1, runs.pool(false).takeAll(), "a second close releases nothing");
             runs.pool(false).giveBack(1);
+        }
+    }
+
+
+    /**
+     * Owner 2026-12-04 (Q43, recommendation (a)): an anonymous export's worker is bounded by
+     * {@code editor.run.anonymous-export-timeout}, not by the anonymous run timeout — a
+     * whole-corpus export measured 21–23 s against the 20 s of a run. An anonymous run keeps its
+     * own timeout and a signed-in author's export keeps {@code editor.run.timeout}.
+     */
+    @Test
+    void anAnonymousExportHasATimeoutOfItsOwn() throws IOException
+    {
+        EditorProperties p = properties(Duration.ofSeconds(45));
+        p.getRun().setAnonymousTimeout(Duration.ofSeconds(20));
+        p.getRun().setAnonymousExportTimeout(Duration.ofSeconds(90));
+        RunService runs = service(p);
+        try (RunService.Ticket ticket = runs.admit(RunService.clientRunner("a-client"), true);
+                RunService.Slot slot = runs.reserve(ticket))
+        {
+            assertEquals(Duration.ofSeconds(90), slot.timeout(), "the anonymous export's own");
+        }
+        try (RunService.Ticket ticket = runs.admit(RunService.userRunner(7), false);
+                RunService.Slot slot = runs.reserve(ticket))
+        {
+            assertEquals(Duration.ofSeconds(45), slot.timeout(), "a signed-in export: the run's");
+        }
+        assertEquals(Duration.ofSeconds(20), runs.pool(true).timeout,
+                "an anonymous run keeps the anonymous timeout");
+        assertEquals(1, runs.pool(true).takeAll(), "the anonymous slot was released");
+        runs.pool(true).giveBack(1);
+    }
+
+
+    /**
+     * The default anonymous export timeout is the signed-in run timeout's 60 s (owner 2026-12-04:
+     * headroom over the measured 21–23 s of a whole-corpus export), in the properties and in the
+     * shipped {@code application.yaml}.
+     */
+    @Test
+    void theAnonymousExportTimeoutDefaultsToSixtySeconds() throws IOException
+    {
+        assertEquals(Duration.ofSeconds(60),
+                new EditorProperties.Run().getAnonymousExportTimeout());
+        try (java.io.InputStream in = RunService.class.getResourceAsStream("/application.yaml"))
+        {
+            assertNotNull(in);
+            String yaml = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue(yaml.contains("\n    anonymous-export-timeout: PT60S\n"),
+                    "application.yaml");
         }
     }
 

@@ -74,7 +74,8 @@ import org.springframework.stereotype.Component;
  * {@code max-report-bytes} of answer ({@code ABORTED TOO_LARGE}, security review M5). Anonymous
  * runs have a pool of their own ({@code anonymous-max-concurrent}, {@code anonymous-max-queued},
  * {@code anonymous-timeout}; security review M4), so the public can never take a signed-in author's
- * worker.
+ * worker. An anonymous package export runs in that pool under {@code anonymous-export-timeout}
+ * (owner 2026-12-04, Q43: a whole-corpus export measured 21–23 s against the 20 s of a run).
  * </p>
  */
 @Component
@@ -121,6 +122,11 @@ public final class RunService
 
     private final RateLimiter anonymousLimit;
 
+    /**
+     * An anonymous export's worker timeout ({@code anonymous-export-timeout}, owner 2026-12-04).
+     */
+    private final Duration anonymousExportTimeout;
+
     private final @Nullable String engineVersion;
 
     /**
@@ -147,6 +153,7 @@ public final class RunService
                 config.getAnonymousMaxQueued(), config.getQueueWait(),
                 config.getAnonymousTimeout());
         anonymousLimit = new RateLimiter(config.getAnonymousRunsPerMinute(), Duration.ofMinutes(1));
+        anonymousExportTimeout = config.getAnonymousExportTimeout();
         engineVersion = engineVersion();
     }
 
@@ -754,18 +761,21 @@ public final class RunService
 
         private final Pool slotPool;
 
+        private final Duration slotTimeout;
+
         private final AtomicBoolean released = new AtomicBoolean();
 
-        Slot(Pool aPool)
+        Slot(Pool aPool, Duration aTimeout)
         {
             slotPool = aPool;
+            slotTimeout = aTimeout;
         }
 
 
-        /** The worker timeout of the slot's pool. */
+        /** The export worker's timeout in this slot (see {@link RunService#reserve}). */
         Duration timeout()
         {
-            return slotPool.timeout;
+            return slotTimeout;
         }
 
 
@@ -794,6 +804,13 @@ public final class RunService
      * is copied (lane-2 review M1).
      * </p>
      *
+     * <p>
+     * The slot's worker timeout is the pool's ({@code editor.run.timeout}) for a signed-in author,
+     * and {@code editor.run.anonymous-export-timeout} for an anonymous client (owner 2026-12-04,
+     * Q43 (a)): an export assembles whole families — a whole-corpus export measured 21–23 s — so
+     * the anonymous run timeout does not bound it.
+     * </p>
+     *
      * @throws EditorException
      *             {@code 503 RUN_BUSY} when the pool and its queue are full, or no slot came free
      *             within the queue wait
@@ -805,7 +822,7 @@ public final class RunService
         {
             throw p.busy();
         }
-        return new Slot(p);
+        return new Slot(p, aTicket.anonymous() ? anonymousExportTimeout : p.timeout);
     }
 
 
@@ -1158,7 +1175,8 @@ public final class RunService
         boolean interrupted = false;
         try
         {
-            // bounded: the run timeout (editor.run.timeout / anonymous-timeout); its expiry kills
+            // bounded: the worker timeout (editor.run.timeout / anonymous-timeout /
+            // anonymous-export-timeout); its expiry kills
             finished = process.waitFor(aTimeout.toMillis(), TimeUnit.MILLISECONDS);
         }
         catch (InterruptedException e)

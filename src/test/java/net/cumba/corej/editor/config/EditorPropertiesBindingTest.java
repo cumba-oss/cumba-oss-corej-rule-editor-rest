@@ -93,6 +93,25 @@ class EditorPropertiesBindingTest
     }
 
 
+    /**
+     * Owner 2026-12-04 (Q43 (a)): the anonymous export timeout binds from its environment name
+     * beside the anonymous run timeout, and the two stay apart.
+     */
+    @Test
+    void theAnonymousExportTimeoutBindsFromItsEnvironmentName()
+    {
+        Map<String, Object> environment = Map.of("EDITOR_RUN_ANONYMOUS_EXPORT_TIMEOUT", "PT90S",
+                "EDITOR_RUN_ANONYMOUS_TIMEOUT", "PT15S");
+        EditorProperties.Run r = new Binder(
+                ConfigurationPropertySources.from(new SystemEnvironmentPropertySource(
+                        StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, environment)))
+                                .bind("editor", EditorProperties.class).get().getRun();
+
+        assertEquals(Duration.ofSeconds(90), r.getAnonymousExportTimeout());
+        assertEquals(Duration.ofSeconds(15), r.getAnonymousTimeout());
+    }
+
+
     @Test
     void theDeprecatedRetentionDaysBindsAndIsTheCleanRetention()
     {

@@ -410,8 +410,11 @@ branch declares none): the SPA's engine-version banner compares the two (O13).
   time per user or anonymous client (`409 RUN_IN_PROGRESS`); anonymous clients
   `editor.run.anonymous-runs-per-minute` (`429 RATE_LIMITED`) and a pool of their own
   (`anonymous-max-concurrent` 1, `anonymous-max-queued` 2, `anonymous-timeout` 20 s) — never an
-  author's worker; a report above `editor.run.max-report-bytes` kills the worker (`ABORTED
-  TOO_LARGE`); analysed and run buffers above `editor.limits.max-buffer-bytes` answer
+  author's worker; an anonymous package export runs in that pool under
+  `editor.run.anonymous-export-timeout` (60 s: a whole-corpus export takes ~20–25 s; while it holds
+  the one anonymous worker, an anonymous run queued behind it longer than `queue-wait` answers
+  `503 RUN_BUSY`), a signed-in one under `editor.run.timeout`; a report above `editor.run.max-report-bytes` kills the worker
+  (`ABORTED TOO_LARGE`); analysed and run buffers above `editor.limits.max-buffer-bytes` answer
   `413 TOO_LARGE`. The job is fed from a thread of its own, so the timeout counts from the
   worker's start; the worker inherits only `PATH`, the temp, locale and time-zone variables, and
   halts itself when the server that started it is gone or it outlived the timeout by 15 s. ⚠ It

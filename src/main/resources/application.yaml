@@ -251,6 +251,11 @@ editor:
     anonymous-max-concurrent: 1
     anonymous-max-queued: 2
     anonymous-timeout: PT20S
+    # An anonymous package export (POST /api/packages/export) runs in the anonymous pool under a
+    # timeout of its own: it assembles whole families, a whole-corpus export takes ~20-25 s, so
+    # the run timeout above would kill it (503 EXPORT_ABORTED TIMEOUT). A signed-in export uses
+    # timeout.
+    anonymous-export-timeout: PT60S
     # The worker's class path and java; blank derives both from this JVM (under the
     # bootstrap launcher: <bundle>/lib/*). Set them only for an unusual layout.
     classpath:
