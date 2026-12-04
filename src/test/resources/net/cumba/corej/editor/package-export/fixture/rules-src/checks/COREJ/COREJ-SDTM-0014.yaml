@@ -1,0 +1,66 @@
+# Copyright (C) 2025-2026 P-300.com
+# SPDX-License-Identifier: AGPL-3.0-only
+Core:
+  Id: "COREJ-SDTM-0014"
+  Status: "Published"
+  Version: "1"
+Description: "Raise an error when --STAT is populated with a value other than 'NOT\
+  \ DONE'."
+Executability: "Fully Executable"
+Scope:
+  Domains:
+    Include:
+    - "PR"
+Requirements:
+  Variables:
+    All:
+    - "--STAT:C"
+Check:
+  expression: >-
+    not empty(--STAT) and --STAT != "NOT DONE"
+Outcome:
+  Message: "--STAT holds a value other than 'NOT DONE'; --STAT must be 'NOT DONE'\
+    \ or empty."
+Source:
+  Class: "Interventions, Findings"
+  Domain: "EG, PR"
+  Variable: "--STAT"
+  Plain_Text: "--STAT, when populated, must be \"NOT DONE\"."
+  Severity: "Error"
+Standards:
+- Organization: "COREJ"
+  Standards:
+  - Name: "SDTMIG"
+    Version: "3.2"
+    References:
+    - Origin: "COREJ Conformance Rules"
+      Rule_Identifier:
+        Id: "COREJ-SDTM-1011"
+        Version: "1"
+      Version: "1.0"
+  - Name: "SDTMIG"
+    Version: "3.3"
+    References:
+    - Origin: "COREJ Conformance Rules"
+      Rule_Identifier:
+        Id: "COREJ-SDTM-1011"
+        Version: "1"
+      Version: "1.0"
+  - Name: "SDTMIG"
+    Version: "3.4"
+    Scope:
+      Domains:
+        Include:
+        - "EG"
+        - "PR"
+    References:
+    - Origin: "COREJ Conformance Rules"
+      Rule_Identifier:
+        Id: "COREJ-SDTM-0014"
+        Version: "1"
+      Version: "1.0"
+    - Origin: "COREJ Conformance Rules"
+      Rule_Identifier:
+        Id: "COREJ-SDTM-1011"
+        Version: "1"
+      Version: "1.0"

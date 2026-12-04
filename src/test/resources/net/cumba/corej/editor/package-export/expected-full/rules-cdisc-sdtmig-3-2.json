@@ -1,0 +1,37 @@
+{
+  "standards" : [ {
+    "id" : "sdtmig/3-2",
+    "role" : "primary"
+  } ],
+  "rules" : {
+    "CDISC-CG0027" : {
+      "Authorities" : [ {
+        "Organization" : "CDISC",
+        "Rule_Ids" : [ "CG0027" ]
+      } ],
+      "Core" : {
+        "Id" : "CDISC-CG0027",
+        "Status" : "Published",
+        "Version" : "1"
+      },
+      "Description" : "Raise an error when --SCAT is populated and its value is equal to --CAT.",
+      "Executability" : "Fully Executable",
+      "Scope" : {
+        "Domains" : {
+          "Include" : [ "ALL" ]
+        }
+      },
+      "Requirements" : {
+        "Variables" : {
+          "All" : [ "--SCAT", "--CAT" ]
+        }
+      },
+      "Check" : {
+        "expression" : "not empty(--SCAT) and --SCAT == --CAT"
+      },
+      "Outcome" : {
+        "Message" : "--SCAT is populated but has the same value as --CAT."
+      }
+    }
+  }
+}

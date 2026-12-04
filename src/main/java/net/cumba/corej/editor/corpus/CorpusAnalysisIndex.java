@@ -42,6 +42,7 @@ import net.cumba.corej.editor.engine.PackageStandards;
 import net.cumba.corej.editor.git.ChangedFile;
 import net.cumba.corej.editor.git.CorpusSource;
 import net.cumba.corej.editor.git.OverlaySource;
+import net.cumba.corej.editor.git.PathPolicy;
 import net.cumba.corej.editor.web.Access;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -286,7 +287,11 @@ public class CorpusAnalysisIndex
 
     static boolean inCorpusTrees(String aPath)
     {
-        return aPath.startsWith(CorpusLayout.CHECKS + "/")
+        // the package standards are a tracked file (PathPolicy.TRACKED_FILES): an uncommitted edit
+        // changes every rule's declared standards, so it is in the key and the overlay — and,
+        // being no rule's file, makes the build a full one (incremental answers null for it)
+        return PathPolicy.TRACKED_FILES.contains(aPath)
+                || aPath.startsWith(CorpusLayout.CHECKS + "/")
                 || aPath.startsWith(CorpusLayout.DOCS + "/")
                 || aPath.startsWith(CorpusLayout.SCENARIOS + "/");
     }

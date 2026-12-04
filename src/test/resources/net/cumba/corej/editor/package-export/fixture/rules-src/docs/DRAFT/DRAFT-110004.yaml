@@ -1,0 +1,16 @@
+# Copyright (C) 2025-2026 P-300.com
+# SPDX-License-Identifier: AGPL-3.0-only
+Core: DRAFT-110004
+Citations:
+  FDA|SDTMIG|3.2||SD1331|1:
+  - Cited_Guidance: Start Date/Time of Event, Exposure (--STDTC) must be less or equal to Date/Time of Collection(--DTC)
+    Document: FDA Validator Rules v1.6
+    Section: FDAB034
+  FDA|SDTMIG|3.3||SD1331|1:
+  - Cited_Guidance: Start Date/Time of Event, Exposure (--STDTC) must be less or equal to Date/Time of Collection(--DTC)
+    Document: FDA Validator Rules v1.6
+    Section: FDAB034
+  FDA|SDTMIG|3.4||SD1331|1:
+  - Cited_Guidance: Start Date/Time of Event, Exposure (--STDTC) must be less or equal to Date/Time of Collection(--DTC)
+    Document: FDA Validator Rules v1.6
+    Section: FDAB034

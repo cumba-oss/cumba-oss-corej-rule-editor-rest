@@ -2,6 +2,7 @@ package net.cumba.corej.editor.web.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
+import java.util.Map;
 import net.cumba.corej.editor.corpus.Explorer;
 import net.cumba.corej.editor.corpus.RuleSearch;
 import net.cumba.corej.editor.engine.Analysis;
@@ -18,6 +19,7 @@ import net.cumba.corej.editor.git.PushOutcome;
 import net.cumba.corej.editor.git.RefKey;
 import net.cumba.corej.editor.git.TagInfo;
 import net.cumba.corej.editor.git.UnpushedInfo;
+import net.cumba.corej.editor.run.ExportReport;
 import net.cumba.corej.editor.run.RunReport;
 import net.cumba.corej.editor.session.AccessMode;
 import org.jspecify.annotations.Nullable;
@@ -160,7 +162,7 @@ public final class Dtos
     public record Status(
             @Schema(description = "the branch, or the tag, the session looks at") String branch,
             String head, String defaultBranch, boolean readOnly,
-            @Schema(description = "saved, uncommitted changes under the editable trees") List<ChangedFile> uncommitted,
+            @Schema(description = "saved, uncommitted changes under the editable trees and of the tracked files (rules-src/package-standards.json)") List<ChangedFile> uncommitted,
             @Schema(description = "changes outside the editable trees (never staged)") List<ChangedFile> ignored,
             UnpushedInfo unpushed,
             @Schema(description = "whether 'branch' names a branch or a tag; a tag is reviewable, never writable (409 TAG_VIEW)") RefKey.Kind refKind,
@@ -515,5 +517,178 @@ public final class Dtos
     /** The text without its empty fields, and how many it lost. */
     public record Stripped(String text, int removed)
     {
+    }
+
+    // ---- packages (PLAN-feature-rule-editor-packaging) ------------------------------------
+
+
+    /** A package's identity: the rule family crossed with one {@code (standard, version)}. */
+    public record PackageRef(
+            @Schema(description = "the rule family (CDISC, COREJ, DRAFT, FDA, PMDA)") String family,
+            @Schema(description = "the standard name (SDTMIG, ADaMIG, TIG-SDTM, …)") String standard,
+            @Schema(description = "the standard version (3.4)") String version)
+    {
+    }
+
+
+    /** A library standard a package declares ({@code package-standards.json}). */
+    public record DeclaredStandard(
+            @Schema(description = "the library product, e.g. sdtmig/3-4") String id,
+            @Schema(description = "primary or companion") String role)
+    {
+    }
+
+
+    /** One package of the view. */
+    public record PackageInfo(String family, String standard, String version, @Schema(
+            description = "the package file, rules-<family>-<standard>-<version>.json") String file,
+            @Schema(description = "the rules of the family that name the package (parked rules not counted)") int ruleCount,
+            @Schema(description = "the library standards the package declares") List<DeclaredStandard> standards,
+            @Schema(description = "whether the family ships in a release (false: DRAFT)") boolean released,
+            @Schema(description = "whether its rules or declaration differ from HEAD (uncommitted changes)") boolean uncommitted)
+    {
+
+        public PackageInfo
+        {
+            standards = List.copyOf(standards);
+        }
+    }
+
+
+    /** One standard's entry of {@code package-standards.json}, as the form edits it. */
+    public record StandardsEntry(@Schema(
+            description = "the primary library products; {version} expands to the package version in dash form") List<String> primary,
+            @Schema(description = "dash-form package version -> companion library products") Map<String, List<String>> companionByVersion,
+            @Schema(description = "the entry's _note, kept by every edit") @Nullable String note)
+    {
+
+        public StandardsEntry
+        {
+            primary = List.copyOf(primary);
+            companionByVersion = java.util.Collections
+                    .unmodifiableMap(new java.util.LinkedHashMap<>(companionByVersion));
+        }
+    }
+
+
+    /** {@code GET /api/packages}: the packages of the view and what the wizard edits. */
+    public record Packages(String branch, String head, @Schema(
+            description = "the families a package can be created in: the existing family directories the release rosters know") List<String> families,
+            @Schema(description = "every package the view's rules name, by file name") List<PackageInfo> packages,
+            @Schema(description = "the git blob id of rules-src/package-standards.json; send it back on the standards write; null when the branch has none") @Nullable String standardsBlob,
+            @Schema(description = "the entries of rules-src/package-standards.json by standard name, in file order") Map<String, StandardsEntry> standards,
+            @Schema(description = "why rules-src/package-standards.json cannot be read, else null") @Nullable String standardsProblem)
+    {
+
+        public Packages
+        {
+            families = List.copyOf(families);
+            packages = List.copyOf(packages);
+            standards = java.util.Collections
+                    .unmodifiableMap(new java.util.LinkedHashMap<>(standards));
+        }
+    }
+
+
+    /** The package the wizard creates with its standards write. */
+    public record CreatePackage(@Nullable String family, @Nullable String version)
+    {
+    }
+
+
+    /**
+     * {@code PUT /api/packages/standards}: one standard's entry of
+     * {@code rules-src/package-standards.json}, with the optimistic-concurrency triple.
+     */
+    public record WriteStandards(String branch, String head, @Schema(
+            description = "the blob read from GET /api/packages; null when the branch has no file") @Nullable String blob,
+            @Schema(description = "the standard's name, as the file keys it") @Nullable String standard,
+            @Nullable List<String> primary, @Nullable Map<String, List<String>> companionByVersion,
+            @Schema(description = "set by the New package wizard: the package must not exist yet (409 PACKAGE_EXISTS)") @Nullable CreatePackage create)
+    {
+
+        /** The collections copied; a null stays null (the handler refuses it by name). */
+        public WriteStandards
+        {
+            primary = primary == null ? null
+                    : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(primary));
+            companionByVersion = companionByVersion == null ? null
+                    : java.util.Collections
+                            .unmodifiableMap(new java.util.LinkedHashMap<>(companionByVersion));
+        }
+    }
+
+
+    /** The standards write's answer: the file's new blob and the packages the entry reaches. */
+    public record StandardsWritten(String path, String blob, String branch, String head, @Schema(
+            description = "false when the entry was already as sent: the file is untouched") boolean changed,
+            @Schema(description = "the view's packages the entry declares standards for, with their new declaration; the created package first, with no rule yet") List<PackageInfo> affected)
+    {
+
+        public StandardsWritten
+        {
+            affected = List.copyOf(affected);
+        }
+    }
+
+
+    /** {@code POST /api/packages/export}. */
+    public record PackageExport(@Nullable List<PackageRef> packages, @Schema(
+            description = "true: every selected package, DRAFT included; false: the release shape") boolean includeDraft)
+    {
+
+        /** The selection copied; a null (or a null entry) stays, for the handler to refuse. */
+        public PackageExport
+        {
+            packages = packages == null ? null
+                    : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(packages));
+        }
+    }
+
+
+    /**
+     * What the {@code X-Export-Report} header of a successful export carries, as compact JSON: the
+     * zip's packages and rules, the selected packages the release shape left out, and the rules
+     * worth a look — every list capped at {@code 50} entries, each count exact.
+     */
+    public record ExportSummary(int packages, int rules, @Schema(
+            description = "selected packages the release shape leaves out (DRAFT), by file name; at most 50") List<String> excluded,
+            @Schema(description = "how many selected packages the release shape leaves out") int excludedCount,
+            @Schema(description = "parked rules (Executability: Not Executable) naming a selected package: in none; at most 50") List<String> parked,
+            int parkedCount,
+            @Schema(description = "rules the engine loads with a load error of their own: shipped, reported when run; at most 50") List<String> loadErrors,
+            int loadErrorCount)
+    {
+
+        public ExportSummary
+        {
+            excluded = List.copyOf(excluded);
+            parked = List.copyOf(parked);
+            loadErrors = List.copyOf(loadErrors);
+        }
+    }
+
+
+    /**
+     * Documentation only (the OpenAPI shape of an export's {@code 400}): the problem detail the
+     * error handler answers, with the editor's {@code code} and, for {@code PACKAGE_INVALID}, every
+     * problem and the worker's report. Never built: the handler writes the {@code ProblemDetail}.
+     */
+    @Schema(description = "An export refused: RFC 9457 problem detail with the editor's code")
+    public record ExportRefusal(String type, String title, int status, String detail,
+            String instance, @Schema(description = "PACKAGE_INVALID or BAD_REQUEST") String code,
+            @Schema(description = "PACKAGE_INVALID: every problem the corpus build would fail on") @Nullable List<ExportReport.Problem> problems,
+            @Schema(description = "PACKAGE_INVALID: the selected packages the release shape leaves out") @Nullable List<String> excluded,
+            @Schema(description = "PACKAGE_INVALID: parked rule id -> the selected package files naming it") @Nullable Map<String, List<String>> parked,
+            @Schema(description = "PACKAGE_INVALID: the rules the engine loads with a load error of their own") @Nullable List<ExportReport.Problem> loadErrors)
+    {
+
+        public ExportRefusal
+        {
+            problems = problems == null ? null : List.copyOf(problems);
+            excluded = excluded == null ? null : List.copyOf(excluded);
+            parked = parked == null ? null : Map.copyOf(parked);
+            loadErrors = loadErrors == null ? null : List.copyOf(loadErrors);
+        }
     }
 }

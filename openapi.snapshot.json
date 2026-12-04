@@ -362,6 +362,17 @@
         },
         "type" : "object"
       },
+      "CreatePackage" : {
+        "properties" : {
+          "family" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "CsrfInfo" : {
         "properties" : {
           "headerName" : {
@@ -408,6 +419,19 @@
               "type" : "array"
             },
             "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
+      "DeclaredStandard" : {
+        "properties" : {
+          "id" : {
+            "description" : "the library product, e.g. sdtmig/3-4",
+            "type" : "string"
+          },
+          "role" : {
+            "description" : "primary or companion",
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -709,6 +733,110 @@
         },
         "type" : "object"
       },
+      "ExportRefusal" : {
+        "description" : "An export refused: RFC 9457 problem detail with the editor's code",
+        "properties" : {
+          "code" : {
+            "description" : "PACKAGE_INVALID or BAD_REQUEST",
+            "type" : "string"
+          },
+          "detail" : {
+            "type" : "string"
+          },
+          "excluded" : {
+            "description" : "PACKAGE_INVALID: the selected packages the release shape leaves out",
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "instance" : {
+            "type" : "string"
+          },
+          "loadErrors" : {
+            "description" : "PACKAGE_INVALID: the rules the engine loads with a load error of their own",
+            "items" : {
+              "$ref" : "#/components/schemas/Problem"
+            },
+            "type" : "array"
+          },
+          "parked" : {
+            "additionalProperties" : {
+              "items" : {
+                "type" : "string"
+              },
+              "type" : "array"
+            },
+            "description" : "PACKAGE_INVALID: parked rule id -> the selected package files naming it",
+            "type" : "object"
+          },
+          "problems" : {
+            "description" : "PACKAGE_INVALID: every problem the corpus build would fail on",
+            "items" : {
+              "$ref" : "#/components/schemas/Problem"
+            },
+            "type" : "array"
+          },
+          "status" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "title" : {
+            "type" : "string"
+          },
+          "type" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "ExportSummary" : {
+        "properties" : {
+          "excluded" : {
+            "description" : "selected packages the release shape leaves out (DRAFT), by file name; at most 50",
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "excludedCount" : {
+            "description" : "how many selected packages the release shape leaves out",
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "loadErrorCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "loadErrors" : {
+            "description" : "rules the engine loads with a load error of their own: shipped, reported when run; at most 50",
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "packages" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "parked" : {
+            "description" : "parked rules (Executability: Not Executable) naming a selected package: in none; at most 50",
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "parkedCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "rules" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "Family" : {
         "properties" : {
           "name" : {
@@ -972,6 +1100,116 @@
         },
         "type" : "object"
       },
+      "PackageExport" : {
+        "properties" : {
+          "includeDraft" : {
+            "description" : "true: every selected package, DRAFT included; false: the release shape",
+            "type" : "boolean"
+          },
+          "packages" : {
+            "items" : {
+              "$ref" : "#/components/schemas/PackageRef"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
+      "PackageInfo" : {
+        "properties" : {
+          "family" : {
+            "type" : "string"
+          },
+          "file" : {
+            "description" : "the package file, rules-<family>-<standard>-<version>.json",
+            "type" : "string"
+          },
+          "released" : {
+            "description" : "whether the family ships in a release (false: DRAFT)",
+            "type" : "boolean"
+          },
+          "ruleCount" : {
+            "description" : "the rules of the family that name the package (parked rules not counted)",
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "standard" : {
+            "type" : "string"
+          },
+          "standards" : {
+            "description" : "the library standards the package declares",
+            "items" : {
+              "$ref" : "#/components/schemas/DeclaredStandard"
+            },
+            "type" : "array"
+          },
+          "uncommitted" : {
+            "description" : "whether its rules or declaration differ from HEAD (uncommitted changes)",
+            "type" : "boolean"
+          },
+          "version" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "PackageRef" : {
+        "properties" : {
+          "family" : {
+            "description" : "the rule family (CDISC, COREJ, DRAFT, FDA, PMDA)",
+            "type" : "string"
+          },
+          "standard" : {
+            "description" : "the standard name (SDTMIG, ADaMIG, TIG-SDTM, …)",
+            "type" : "string"
+          },
+          "version" : {
+            "description" : "the standard version (3.4)",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Packages" : {
+        "properties" : {
+          "branch" : {
+            "type" : "string"
+          },
+          "families" : {
+            "description" : "the families a package can be created in: the existing family directories the release rosters know",
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "head" : {
+            "type" : "string"
+          },
+          "packages" : {
+            "description" : "every package the view's rules name, by file name",
+            "items" : {
+              "$ref" : "#/components/schemas/PackageInfo"
+            },
+            "type" : "array"
+          },
+          "standards" : {
+            "additionalProperties" : {
+              "$ref" : "#/components/schemas/StandardsEntry"
+            },
+            "description" : "the entries of rules-src/package-standards.json by standard name, in file order",
+            "type" : "object"
+          },
+          "standardsBlob" : {
+            "description" : "the git blob id of rules-src/package-standards.json; send it back on the standards write; null when the branch has none",
+            "type" : "string"
+          },
+          "standardsProblem" : {
+            "description" : "why rules-src/package-standards.json cannot be read, else null",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Parsed" : {
         "properties" : {
           "datasets" : {
@@ -987,6 +1225,23 @@
             "type" : "array"
           },
           "error" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Problem" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "file" : {
+            "type" : "string"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "ruleId" : {
             "type" : "string"
           }
         },
@@ -1530,6 +1785,60 @@
         },
         "type" : "object"
       },
+      "StandardsEntry" : {
+        "properties" : {
+          "companionByVersion" : {
+            "additionalProperties" : {
+              "items" : {
+                "type" : "string"
+              },
+              "type" : "array"
+            },
+            "description" : "dash-form package version -> companion library products",
+            "type" : "object"
+          },
+          "note" : {
+            "description" : "the entry's _note, kept by every edit",
+            "type" : "string"
+          },
+          "primary" : {
+            "description" : "the primary library products; {version} expands to the package version in dash form",
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
+      "StandardsWritten" : {
+        "properties" : {
+          "affected" : {
+            "description" : "the view's packages the entry declares standards for, with their new declaration; the created package first, with no rule yet",
+            "items" : {
+              "$ref" : "#/components/schemas/PackageInfo"
+            },
+            "type" : "array"
+          },
+          "blob" : {
+            "type" : "string"
+          },
+          "branch" : {
+            "type" : "string"
+          },
+          "changed" : {
+            "description" : "false when the entry was already as sent: the file is untouched",
+            "type" : "boolean"
+          },
+          "head" : {
+            "type" : "string"
+          },
+          "path" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Status" : {
         "properties" : {
           "branch" : {
@@ -1558,7 +1867,7 @@
             "type" : "string"
           },
           "uncommitted" : {
-            "description" : "saved, uncommitted changes under the editable trees",
+            "description" : "saved, uncommitted changes under the editable trees and of the tracked files (rules-src/package-standards.json)",
             "items" : {
               "$ref" : "#/components/schemas/ChangedFile"
             },
@@ -1824,6 +2133,44 @@
             "type" : "string"
           },
           "path" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "WriteStandards" : {
+        "properties" : {
+          "blob" : {
+            "description" : "the blob read from GET /api/packages; null when the branch has no file",
+            "type" : "string"
+          },
+          "branch" : {
+            "type" : "string"
+          },
+          "companionByVersion" : {
+            "additionalProperties" : {
+              "items" : {
+                "type" : "string"
+              },
+              "type" : "array"
+            },
+            "type" : "object"
+          },
+          "create" : {
+            "$ref" : "#/components/schemas/CreatePackage",
+            "description" : "set by the New package wizard: the package must not exist yet (409 PACKAGE_EXISTS)"
+          },
+          "head" : {
+            "type" : "string"
+          },
+          "primary" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "standard" : {
+            "description" : "the standard's name, as the file keys it",
             "type" : "string"
           }
         },
@@ -2414,6 +2761,103 @@
         "tags" : [ "info" ]
       }
     },
+    "/api/packages" : {
+      "get" : {
+        "operationId" : "packages",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Packages"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "summary" : "The view's rule packages: rule counts, declared standards, uncommitted marker; the families and the package-standards.json entries the wizard edits",
+        "tags" : [ "packages" ]
+      }
+    },
+    "/api/packages/export" : {
+      "post" : {
+        "operationId" : "export",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/PackageExport"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/zip" : {
+                "schema" : {
+                  "format" : "binary",
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "the zip; its summary in the X-Export-Report header",
+            "headers" : {
+              "X-Export-Report" : {
+                "description" : "the export's summary as compact JSON (ASCII, non-ASCII escaped) in the shape of ExportSummary",
+                "schema" : {
+                  "$ref" : "#/components/schemas/ExportSummary"
+                },
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ExportRefusal"
+                }
+              }
+            },
+            "description" : "PACKAGE_INVALID: the problems the corpus build would fail on, with the worker's report; BAD_REQUEST: a malformed selection (code and detail only)"
+          }
+        },
+        "summary" : "Export packages as the release ships them (a zip of the packages, packages.json and LICENSE), validated as the corpus build validates; 400 PACKAGE_INVALID lists the problems",
+        "tags" : [ "packages" ]
+      }
+    },
+    "/api/packages/standards" : {
+      "put" : {
+        "operationId" : "writeStandards",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/WriteStandards"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/StandardsWritten"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "summary" : "Set one standard's entry of rules-src/package-standards.json (primary, companionByVersion) in the file's own format; with create, the New package wizard's step (409 PACKAGE_EXISTS)",
+        "tags" : [ "packages" ]
+      }
+    },
     "/api/push" : {
       "post" : {
         "operationId" : "push",
@@ -2743,6 +3187,20 @@
             },
             "type" : "array"
           }
+        }, {
+          "in" : "query",
+          "name" : "standard",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "version",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
         } ],
         "responses" : {
           "200" : {
@@ -2803,6 +3261,9 @@
   }, {
     "description" : "Service metadata",
     "name" : "info"
+  }, {
+    "description" : "Rule packages: list, declare their standards, export",
+    "name" : "packages"
   }, {
     "description" : "Login, identity, CSRF, logout",
     "name" : "session"

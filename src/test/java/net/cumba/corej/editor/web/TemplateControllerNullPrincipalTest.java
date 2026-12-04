@@ -22,7 +22,7 @@ class TemplateControllerNullPrincipalTest
     {
         TemplateController c = new TemplateController(null, null);
         EditorException e = assertThrows(EditorException.class,
-                () -> c.rule(null, "CORE-000001", null, new MockHttpServletRequest()));
+                () -> c.rule(null, "CORE-000001", null, null, null, new MockHttpServletRequest()));
         assertEquals(HttpStatus.UNAUTHORIZED, e.status());
         assertEquals("UNAUTHENTICATED", e.code());
     }

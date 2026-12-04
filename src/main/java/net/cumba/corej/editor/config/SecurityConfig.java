@@ -74,16 +74,21 @@ public class SecurityConfig
     {
             "/api/explorer", "/api/search", "/api/files", "/api/files/content", "/api/scenarios",
             "/api/related", "/api/engine/functions", "/api/engine/cdt-directives",
-            "/api/engine/schema", "/api/engine/ct"
+            "/api/engine/schema", "/api/engine/ct", "/api/packages"
     };
 
     /** The login; open, and never answered with a session-limit tombstone. */
     static final String LOGIN_PATH = "/api/session/login";
 
-    /** The engine's read-only POSTs: a buffer in, an analysis / a grid / a verdict out. */
+    /**
+     * The engine's read-only POSTs: a buffer in, an analysis / a grid / a verdict out; and the
+     * package export, which reads the view and writes nothing (PLAN-feature-rule-editor-packaging
+     * PK-C7: an anonymous caller exports the snapshot on the anonymous pool, like a run).
+     */
     static final String[] READ_POSTS =
     {
-            "/api/analyse", "/api/cdt/parse", "/api/cdt/splice", "/api/cdt/expectations", "/api/run"
+            "/api/analyse", "/api/cdt/parse", "/api/cdt/splice", "/api/cdt/expectations",
+            "/api/run", "/api/packages/export"
     };
 
     /**
@@ -120,10 +125,11 @@ public class SecurityConfig
 
     /**
      * The CORS policy from {@code editor.cors.allowed-origins}: exact origins only (no patterns),
-     * credentials on (the session cookie), the CSRF header allowed and the API's methods. An empty
-     * list registers a configuration that matches nothing, so Spring Security's CORS filter refuses
-     * every cross-origin request. Not a bean: Spring MVC's {@code HandlerMappingIntrospector} is a
-     * {@code CorsConfigurationSource} too, and a second one makes the by-type injection ambiguous.
+     * credentials on (the session cookie), the CSRF header allowed, the export's headers exposed
+     * and the API's methods. An empty list registers a configuration that matches nothing, so
+     * Spring Security's CORS filter refuses every cross-origin request. Not a bean: Spring MVC's
+     * {@code HandlerMappingIntrospector} is a {@code CorsConfigurationSource} too, and a second one
+     * makes the by-type injection ambiguous.
      */
     static CorsConfigurationSource corsConfigurationSource(EditorProperties aProperties)
     {
@@ -131,6 +137,8 @@ public class SecurityConfig
         cors.setAllowedOrigins(List.copyOf(aProperties.getCors().getAllowedOrigins()));
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         cors.setAllowedHeaders(List.of("Content-Type", "X-CSRF-TOKEN"));
+        // the package export's file name and summary, readable by a sibling-origin SPA
+        cors.setExposedHeaders(List.of("Content-Disposition", "X-Export-Report"));
         cors.setAllowCredentials(true);
         cors.setMaxAge(3600L);
         var source = new UrlBasedCorsConfigurationSource();

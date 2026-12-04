@@ -213,6 +213,47 @@ public final class Errors
 
 
     /**
+     * 400 — a package the editor cannot produce (PLAN-feature-rule-editor-packaging PK-C5): an
+     * export the corpus build would refuse, or a {@code package-standards.json} entry the packaging
+     * cannot load. The details carry {@code aProblems} as the list "problems" (each with a code, a
+     * rule id, a file and a message) and whatever else {@code aDetails} adds.
+     */
+    public static EditorException packageInvalid(String aMessage, List<?> aProblems,
+            Map<String, Object> aDetails)
+    {
+        Map<String, Object> details = new java.util.LinkedHashMap<>(aDetails);
+        details.put("problems", List.copyOf(aProblems));
+        return new EditorException(HttpStatus.BAD_REQUEST, "PACKAGE_INVALID", aMessage, details);
+    }
+
+
+    /**
+     * 409 — a package created by the wizard that exists already: a rule of the view names its
+     * {@code (family, standard, version)} (or another triple stored under the same file name).
+     */
+    public static EditorException packageExists(String aFile, String aFamily, String aStandard,
+            String aVersion)
+    {
+        return new EditorException(HttpStatus.CONFLICT, "PACKAGE_EXISTS",
+                "The package " + aFile + " exists: a rule of family " + aFamily + " names ("
+                        + aStandard + ", " + aVersion + "). Add rules to it instead.",
+                Map.of("file", aFile));
+    }
+
+
+    /**
+     * 503 — an export's worker did not finish: it ran past the run timeout, out of its heap, was
+     * interrupted by a server shutdown or failed. The {@code reason} is the worker's stop code
+     * ({@code TIMEOUT}, {@code WORKER_FAILED}, {@code TOO_LARGE}, {@code INTERRUPTED}).
+     */
+    public static EditorException exportAborted(String aReason, String aMessage)
+    {
+        return new EditorException(HttpStatus.SERVICE_UNAVAILABLE, "EXPORT_ABORTED", aMessage,
+                Map.of("reason", aReason));
+    }
+
+
+    /**
      * 503 — a fetch into the shared store did not end within
      * {@code editor.limits.workspace-lock-wait}: the request waited for it instead of fetching a
      * second time, and gave up. The same code as a busy workspace, since the remedy is the same.

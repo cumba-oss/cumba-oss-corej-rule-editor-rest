@@ -8,7 +8,8 @@ import java.util.stream.Stream;
  * and any change outside them (never produced through the API; reported, never staged).
  *
  * @param allowed
- *            changes under {@link PathPolicy#ROOTS}
+ *            changes {@link PathPolicy#isTracked tracked}: under {@link PathPolicy#ROOTS}, or one
+ *            of {@link PathPolicy#TRACKED_FILES}
  * @param ignored
  *            changes elsewhere in the clone
  */

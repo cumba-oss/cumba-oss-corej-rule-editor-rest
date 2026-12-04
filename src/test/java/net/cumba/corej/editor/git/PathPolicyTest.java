@@ -1,12 +1,14 @@
 package net.cumba.corej.editor.git;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import net.cumba.corej.editor.error.EditorException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -82,5 +84,31 @@ class PathPolicyTest
                 () -> PathPolicy.resolve(aRoot, "rules-src/docs/anything.yaml"));
         assertTrue(dir.getMessage().contains("symbolic link"), dir.getMessage());
         Files.delete(outside);
+    }
+
+
+    /**
+     * PLAN-feature-rule-editor-packaging PK-C4 / RV-Q42-Q43 H1: the package standards are a tracked
+     * file — status, commit and discard cover it — but never an allowed one: the free-text save
+     * behind {@code check} keeps refusing it, and the predicate is the exact path, never a tree.
+     */
+    @Test
+    void thePackageStandardsAreTrackedButNeverAllowed()
+    {
+        String standards = "rules-src/package-standards.json";
+        assertTrue(PathPolicy.isTracked(standards));
+        assertFalse(PathPolicy.isAllowed(standards));
+        assertTrue(refused(standards).contains("outside"));
+        for (String other : new String[]
+        {
+                "rules-src", "rules-src/LICENSE", "rules-src/package-standards.json.bak",
+                "rules-src/other.json", "x/rules-src/package-standards.json", "pom.xml"
+        })
+        {
+            assertFalse(PathPolicy.isTracked(other), other);
+        }
+        assertTrue(PathPolicy.isTracked("rules-src/checks/CDISC/CDISC-AD0001.yaml"),
+                "every allowed path is tracked");
+        assertEquals(List.of(standards), PathPolicy.TRACKED_FILES);
     }
 }

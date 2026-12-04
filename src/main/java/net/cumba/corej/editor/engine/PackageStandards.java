@@ -2,9 +2,6 @@ package net.cumba.corej.editor.engine;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import net.cumba.corej.authoring.AuthoredRuleAssembler;
@@ -21,10 +18,12 @@ import org.springframework.stereotype.Component;
  * ({@code rules-src/package-standards.json}, read from the branch the view serves).
  *
  * <p>
- * ⭐ One implementation: the map is the engine's own reader, which takes a directory, so the
- * branch's file is materialised once per distinct content under a server-owned temporary directory
- * (a small cache keyed by the text — a branch switch or an edit of the file is a new key, a reread
- * of the same bytes is a hit). Never re-implemented here.
+ * ⭐ One implementation: the map is the engine's own reader, {@link PackageStandardsMap#parse} of
+ * the branch's text (PLAN-feature-rule-editor-packaging P3: the reader takes the text since
+ * {@code cumba-corej} Q43 P1, so nothing is materialised on disk any more), kept in a small cache
+ * keyed by the text — a branch switch or an edit of the file is a new key, a reread of the same
+ * bytes is a hit. Never re-implemented here; the file is written only through
+ * {@link PackageStandardsFile}.
  * </p>
  */
 @Component
@@ -35,51 +34,46 @@ public final class PackageStandards implements AutoCloseable
 
     private final Map<String, PackageStandardsMap> cache = new LruCache<>(MAX_CACHED);
 
-    private final Path scratch;
-
     /**
-     * Creates the server-owned temporary directory the branch files are materialised under;
-     * {@link #close()} removes it.
+     * Creates the empty cache.
      *
      * @throws IOException
-     *             when the temporary directory cannot be created
+     *             never since the reader takes the text (kept for the callers' signatures)
      */
     public PackageStandards() throws IOException
     {
-        scratch = Files.createTempDirectory("rule-editor-standards-");
+        // nothing to set up: the map is parsed from the text
     }
 
 
     /** The map of the branch the source serves (empty when the branch has no file). */
-    public synchronized PackageStandardsMap of(CorpusSource aSource) throws IOException
+    public PackageStandardsMap of(CorpusSource aSource) throws IOException
     {
-        String text = CorpusText.readOrEmpty(aSource, CorpusText.PACKAGE_STANDARDS);
-        if (text.isBlank())
+        return of(CorpusText.readOrEmpty(aSource, CorpusText.PACKAGE_STANDARDS));
+    }
+
+
+    /**
+     * The map of one {@code package-standards.json} text (empty for a blank text), cached by the
+     * text.
+     *
+     * @throws IOException
+     *             when the text is no package-standards file
+     */
+    public synchronized PackageStandardsMap of(String aText) throws IOException
+    {
+        if (aText.isBlank())
         {
             return PackageStandardsMap.empty();
         }
-        PackageStandardsMap cached = cache.get(text);
+        PackageStandardsMap cached = cache.get(aText);
         if (cached != null)
         {
             return cached;
         }
-        Path dir = Files.createTempDirectory(scratch, "s");
-        Path file = dir.resolve(PackageStandardsMap.FILE);
-        Path fileDir = dir.resolve(PackageStandardsMap.FILE.getParent());
-        Files.createDirectories(fileDir);
-        Files.writeString(file, text, StandardCharsets.UTF_8);
-        PackageStandardsMap map;
-        try
-        {
-            map = PackageStandardsMap.load(dir);
-        }
-        finally
-        {
-            Files.deleteIfExists(file);
-            Files.deleteIfExists(fileDir);
-            Files.deleteIfExists(dir);
-        }
-        cache.put(text, map);
+        PackageStandardsMap map = PackageStandardsMap.parse(aText,
+                PackageStandardsMap.FILE.toString());
+        cache.put(aText, map);
         return map;
     }
 
@@ -106,6 +100,5 @@ public final class PackageStandards implements AutoCloseable
     public synchronized void close() throws IOException
     {
         cache.clear();
-        Files.deleteIfExists(scratch);
     }
 }

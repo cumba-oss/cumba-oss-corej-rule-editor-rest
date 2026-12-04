@@ -1159,4 +1159,22 @@ class WorkspaceTest
         assertInstanceOf(org.eclipse.jgit.api.errors.TransportException.class, e.getCause());
         assertTrue(e.getMessage().startsWith("git push failed: "), e.getMessage());
     }
+
+
+    /**
+     * Lane-2 review L1: a write that fails after its temporary file was written leaves no temporary
+     * file behind (for {@code package-standards.json} it would lie outside every tracked set: never
+     * discarded, the tree never clean). Forced: the target is a non-empty directory, so the
+     * temporary file is written and the move over the target fails.
+     */
+    @Test
+    void aFailedWriteLeavesNoTemporaryFile() throws IOException
+    {
+        Path target = Files.createDirectories(tmp.resolve("a-directory-in-the-way"));
+        Files.writeString(target.resolve("inside"), "x");
+        assertThrows(IOException.class,
+                () -> Workspace.replace(target, "new".getBytes(StandardCharsets.UTF_8)));
+        assertFalse(Files.exists(Workspace.tmpOf(target)), "the temporary file is deleted");
+        assertTrue(Files.isRegularFile(target.resolve("inside")), "the target is untouched");
+    }
 }

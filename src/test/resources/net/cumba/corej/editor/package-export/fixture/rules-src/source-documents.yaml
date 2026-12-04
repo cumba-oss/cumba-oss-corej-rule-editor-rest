@@ -1,0 +1,865 @@
+# Copyright (C) 2025-2026 P-300.com
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The source-document vocabulary (PLAN-feature-rule-view-source-docs.md RSD-C4): one entry per document a rule
+# of this corpus cites, with every Document / Origin spelling the corpus uses as an alias of exactly one key.
+# Names, versions, hashes, page counts, id grammars, codes and URLs only - never document text. Seeded 2026-12-03
+# from the rule catalog's sources/MANIFEST.tsv (editions: sha256, pages) and from the corpus's own citations
+# (domains, namedSections); maintained by hand since. SourceDocumentVocabularyTest guards it,
+# SourceReferenceCensusTest classifies every shipped reference against it.
+formatVersion: 1
+sectionPrefixes:
+  TCG: FDA-SDTCG/6.2
+defineRuleSets:
+  CDISC: DEFINE-XML-CR/2.1
+  PMDA: PMDA-VALIDATION-RULES/6.0
+documents:
+- key: SDTMIG/3.1.2
+  publisher: CDISC
+  title: SDTM Implementation Guide
+  version: 3.1.2
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG v3.1.2
+  editions:
+  - sha256: c8c0bc928ae440c3e8ed97c77acca1a1033bcc63ab7a610e12ca91e13d1f681d
+    pages: 298
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG/3.1.3
+  publisher: CDISC
+  title: SDTM Implementation Guide
+  version: 3.1.3
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG v3.1.3
+  editions:
+  - sha256: d2f6e63ab1a215270fad566247913b6fa15b78d0772e823c2c5028a926f88061
+    pages: 298
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG/3.2
+  publisher: CDISC
+  title: SDTM Implementation Guide
+  version: '3.2'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG v3.2
+  - IG v3.2
+  editions:
+  - sha256: 0b06ebc9c997deb7d1a098697e73317dbadae732e10702c26015a840c021ffc9
+    pages: 398
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+  domains:
+  - AE
+  - CE
+  - CM
+  - CO
+  - DM
+  - DS
+  - EC
+  - EG
+  - EX
+  - HO
+  - IE
+  - IS
+  - LB
+  - MB
+  - MH
+  - MI
+  - MS
+  - PC
+  - PE
+  - PP
+  - PR
+  - QS
+  - RS
+  - SE
+  - SR
+  - SS
+  - SU
+  - SV
+  - TA
+  - TD
+  - TE
+  - TI
+  - TR
+  - TS
+  - TV
+  - VS
+- key: SDTMIG/3.3
+  publisher: CDISC
+  title: SDTM Implementation Guide
+  version: '3.3'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG v3.3
+  - IG v3.3
+  editions:
+  - sha256: ee0f40f85c7d0086b45491e9a5ee5107fea857387f6dfddc269e8a61f4725b71
+    pages: 426
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+  namedSections:
+  - Various Findings Domains
+- key: SDTMIG/3.4
+  publisher: CDISC
+  title: SDTM Implementation Guide
+  version: '3.4'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG v3.4
+  - IG v3.4
+  editions:
+  - sha256: ea4ddbba4a3e10a55bb2f36d5e28d9cfc191090717c2426475279750a7f57021
+    pages: 461
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+  domains:
+  - ML
+  namedSections:
+  - Various Findings Domains
+- key: SDTMIG-AP/1.0
+  publisher: CDISC
+  title: SDTMIG Associated Persons
+  version: '1.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG-AP v1.0
+  - AP Guide v1.0
+  editions:
+  - sha256: d5b57be11eddad9559f32618e757dd07b3fad5d1424ecbcbeccfc02e2c107095
+    pages: 31
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG-MD/1.0
+  publisher: CDISC
+  title: SDTMIG for Medical Devices
+  version: '1.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG-MD v1.0
+  editions:
+  - sha256: b99c314ca91689687d982c679b024954268ff589a795c1c2e4f18c066f04dced
+    pages: 61
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG-MD/1.1
+  publisher: CDISC
+  title: SDTMIG for Medical Devices
+  version: '1.1'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG-MD v1.1
+  editions:
+  - sha256: 1c85f251ff6e1b926cdef240767b8ee592e16349113ac944a71e560daa8a991c
+    pages: 52
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG-ATT-AE/3.1.3
+  publisher: CDISC
+  title: 'SDTMIG 3.1.3 amendment: Adverse Events (AE)'
+  version: 3.1.3
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG-ATT-AE v3.1.3
+  editions:
+  - sha256: 811f98c71e2c43113de755686384cb0fe31e229da841cd5e0fabd89d716c86bf
+    pages: 4
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG-ATT-AE-ASSUMPTIONS/3.1.3
+  publisher: CDISC
+  title: 'SDTMIG 3.1.3 amendment: AE assumptions'
+  version: 3.1.3
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG-ATT-AE-ASSUMPTIONS v3.1.3
+  editions:
+  - sha256: 03983df3883e802dd8c9a77fba8dfdc35ce942eda7b2631b5a6555abacabddb0
+    pages: 1
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG-ATT-DM/3.1.3
+  publisher: CDISC
+  title: 'SDTMIG 3.1.3 amendment: Demographics (DM)'
+  version: 3.1.3
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG-ATT-DM v3.1.3
+  editions:
+  - sha256: 084685a43fce829d573fad2d07ed511119f360c14ef2d83f0741497624c89ce8
+    pages: 3
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG-ATT-DM-ASSUMPTIONS/3.1.3
+  publisher: CDISC
+  title: 'SDTMIG 3.1.3 amendment: DM assumptions'
+  version: 3.1.3
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG-ATT-DM-ASSUMPTIONS v3.1.3
+  editions:
+  - sha256: f77575fb7920cc2b9050cb405496228d5bcbad73347db1c16e21622dfd8f4793
+    pages: 1
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG-ATT-ONCOLOGY/3.1.3
+  publisher: CDISC
+  title: 'SDTMIG 3.1.3 amendment: Oncology domains (TU, TR, RS)'
+  version: 3.1.3
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG-ATT-ONCOLOGY v3.1.3
+  editions:
+  - sha256: a95afeba3091bc18c656e0957e088cea6abacfad30e9f3b0c4e877fa6934bbb7
+    pages: 15
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG-ATT-SYNONYM-CT/3.1.3
+  publisher: CDISC
+  title: 'SDTMIG 3.1.3 amendment: Synonym qualifier CT'
+  version: 3.1.3
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG-ATT-SYNONYM-CT v3.1.3
+  editions:
+  - sha256: d45a682871d73ea912ab8ca88d816bb1cb0305266c57e111aaf3015351c2be03
+    pages: 1
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG-ATT-TS/3.1.3
+  publisher: CDISC
+  title: 'SDTMIG 3.1.3 amendment: Trial Summary'
+  version: 3.1.3
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG-ATT-TS v3.1.3
+  editions:
+  - sha256: 455cd0f5b8bed99fec5bdb65999fdb0d7b59cabc0485466761a1d706d7183d93
+    pages: 6
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG-ATT-TS-CODES/3.1.3
+  publisher: CDISC
+  title: 'SDTMIG 3.1.3 amendment: Trial Summary codes (Appendix C3)'
+  version: 3.1.3
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG-ATT-TS-CODES v3.1.3
+  editions:
+  - sha256: 074727076af42b258146aad94e0f78da515e301f62f67803048dedf0a82d6920
+    pages: 3
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTMIG-ATT-VARIABLES-ALLOWED/3.1.3
+  publisher: CDISC
+  title: 'SDTMIG 3.1.3 amendment: SDTM variables allowed'
+  version: 3.1.3
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTMIG-ATT-VARIABLES-ALLOWED v3.1.3
+  editions:
+  - sha256: 764c6b5556d3280b15c8c4fa4aa0712564fbc3797affbf41d4e8ba2ac3935fc6
+    pages: 1
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTM/1.2
+  publisher: CDISC
+  title: Study Data Tabulation Model
+  version: '1.2'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTM v1.2
+  editions:
+  - sha256: a5e84816cb3522114e066f0331f4d038627082a6468e86e05bc282e78f4d3e4a
+    pages: 35
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTM/1.3
+  publisher: CDISC
+  title: Study Data Tabulation Model
+  version: '1.3'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTM v1.3
+  editions:
+  - sha256: 8fbea3dd36ff09d46e6db76fbb6f0e9fe7779536ad9809345a206fe262fc98fd
+    pages: 34
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTM/1.4
+  publisher: CDISC
+  title: Study Data Tabulation Model
+  version: '1.4'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTM v1.4
+  - Model v1.4
+  editions:
+  - sha256: 69fdc25f7836690bd67c5eb820a437afe2eae38ca6cc8de47e628ca771274b67
+    pages: 40
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTM/1.5
+  publisher: CDISC
+  title: Study Data Tabulation Model
+  version: '1.5'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTM v1.5
+  editions:
+  - sha256: 774ff7a7c5747b2dbed8e3e76eedee2af02802faa9cffc864c4f9d4aa5d59c68
+    pages: 36
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTM/1.7
+  publisher: CDISC
+  title: Study Data Tabulation Model
+  version: '1.7'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTM v1.7
+  - Model v1.7
+  editions:
+  - sha256: 5e24aaf1eb6697ce58bab6a8bd42fdc54b4486a71a824ec6e0a01d7e37caed08
+    pages: 22
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTM/2.0
+  publisher: CDISC
+  title: Study Data Tabulation Model
+  version: '2.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTM v2.0
+  - Model v2.0
+  editions:
+  - sha256: 11b6538be0b01812384131d2f42a2d1869ed66052793b98c485d39104801735e
+    pages: 74
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+  domains:
+  - RELSUB
+  namedSections:
+  - Associated Persons
+  - Associated Persons Data
+  - Comments
+  - Demographics
+  - Events
+  - Findings
+  - Identifiers
+  - Interventions
+  - Related Records
+  - Study Subject Data
+  - Subject Repro Stages
+  - Subject Visits
+  - Supplemental Qualifiers
+  - The Findings Observation Class
+  - Timing
+  - Trial Repro Paths
+  - Trial Repro Stages
+- key: ADAM/2.1
+  publisher: CDISC
+  title: Analysis Data Model
+  version: '2.1'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - ADaM v2.1
+  - Model v2.1
+  editions:
+  - sha256: 6edd1f0b5af67fd7806d646247e446c63c8e8112f6d3d70aff4270bd8969527a
+    pages: 41
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: ADAMIG/1.0
+  publisher: CDISC
+  title: ADaM Implementation Guide
+  version: '1.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - ADaMIG v1.0
+  editions:
+  - sha256: a0f7aff01dc6cd4186a6df8fd0d279923e29ec85cfc63d1633be21a710765c05
+    pages: 81
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: ADAMIG/1.1
+  publisher: CDISC
+  title: ADaM Implementation Guide
+  version: '1.1'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - ADaMIG v1.1
+  editions:
+  - sha256: 316617ec28943f5234cc9ef715f318614a4645321c4c0b2c5e31953b674beaa0
+    pages: 104
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: ADAMIG/1.2
+  publisher: CDISC
+  title: ADaM Implementation Guide
+  version: '1.2'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - ADaMIG v1.2
+  editions:
+  - sha256: 7b6a8781e1613a3933888ae12ae211ae9ccd1e2fafbb27e11ec2e277d818cb61
+    pages: 110
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: ADAMIG/1.3
+  publisher: CDISC
+  title: ADaM Implementation Guide
+  version: '1.3'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - ADaMIG v1.3
+  editions:
+  - sha256: 9b4e433592933ffb5310243cd7b38066eec02d5890507acc92e97b54e50a9b18
+    pages: 88
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: ADAMIG-OCCDS/1.0
+  publisher: CDISC
+  title: ADaM Structure for Occurrence Data (OCCDS)
+  version: '1.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - OCCDS v1.0
+  - ADaMIG-OCCDS v1.0
+  editions:
+  - sha256: ff9c96896be4a46d1536d7251056b65a137b2290de4f51f54d1bde3673fc5811
+    pages: 52
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: ADAMIG-OCCDS/1.1
+  publisher: CDISC
+  title: ADaM Structure for Occurrence Data (OCCDS) Implementation Guide
+  version: '1.1'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - OCCDS v1.1
+  - ADaMIG-OCCDS v1.1
+  editions:
+  - sha256: e5e510c491cad804236f89cc1bada6cca0f4b2f31c7dc84022d4197886fa8a1c
+    pages: 73
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: ADAMIG-MD/1.0
+  publisher: CDISC
+  title: ADaM Implementation Guide for Medical Devices
+  version: '1.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - ADaMIG-MD v1.0
+  editions:
+  - sha256: cc019cfbb45f63d1318e4601a43f8ece92a0f539123ec389ebf1e6fb71e73e26
+    pages: 22
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: ADAMIG-NCA/1.0
+  publisher: CDISC
+  title: ADaMIG for Non-compartmental Analysis Input Data
+  version: '1.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - ADNCA v1.0
+  - ADaMIG-NCA v1.0
+  editions:
+  - sha256: d14ec6b52279a0179b36edf7613dc624e06e9dc2bfc0b2043672e7f6c9536f92
+    pages: 22
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: ADAMIG-POPPK/1.0
+  publisher: CDISC
+  title: ADaM Population Pharmacokinetic Analysis Implementation Guide
+  version: '1.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - ADPPKIG v1.0
+  - ADaMIG-PopPK v1.0
+  editions:
+  - sha256: 30514613a2bcaa63408d3d7959f12304cee2ec32fce147e2b91eea07ee872b13
+    pages: 48
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: ADAM-TTE/1.0
+  publisher: CDISC
+  title: ADaM Basic Data Structure for Time-to-Event Analyses
+  version: '1.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - ADTTE v1.0
+  - ADaM-TTE v1.0
+  editions:
+  - sha256: 1c34a2c43195c525d00b217e4cc7f660b2b729ac615244f584ec7f3cb2d56579
+    pages: 31
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: ADAM-ADAE/1.0
+  publisher: CDISC
+  title: ADaM Data Structure for Adverse Event Analysis
+  version: '1.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - ADaM-ADAE v1.0
+  editions:
+  - sha256: 63eb1ca44f28429ddd37dbc856a17922d4e03e2e2f7f4e15d109eac5bb63a725
+    pages: 51
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SENDIG/3.0
+  publisher: CDISC
+  title: SEND Implementation Guide
+  version: '3.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SENDIG v3.0
+  editions:
+  - sha256: f7a2e721254b8999634e1c03ee28ba1288b043a7e9707e49bc46d557d45b514d
+    pages: 256
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SENDIG/3.1
+  publisher: CDISC
+  title: SEND Implementation Guide
+  version: '3.1'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SENDIG v3.1
+  editions:
+  - sha256: 5a88603d8fea2a527fa107386959b2237dc3f5a9c09132794545e9ea5df49ebf
+    pages: 282
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SENDIG/3.1.1
+  publisher: CDISC
+  title: SEND Implementation Guide
+  version: 3.1.1
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SENDIG v3.1.1
+  editions:
+  - sha256: 6d5f05242a7dd09718a3dca8f69ace673197fb22dc402b80956b1e88efa20561
+    pages: 244
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SENDIG-DART/1.1
+  publisher: CDISC
+  title: SENDIG Developmental and Reproductive Toxicology
+  version: '1.1'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SENDIG-DART v1.1
+  editions:
+  - sha256: 706a0d3d4a0e78e23a6daa8124e2a26f38e7ef52760a252305cf74f06f0f2258
+    pages: 54
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SENDIG-DART/1.2
+  publisher: CDISC
+  title: SENDIG Developmental and Reproductive Toxicology
+  version: '1.2'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SENDIG-DART v1.2
+  editions:
+  - sha256: 3c193b6f42643b16d1edd3f669f24baeb460cd699ddf0058684b5bbca3ef128d
+    pages: 93
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SENDIG-GENETOX/1.0
+  publisher: CDISC
+  title: SENDIG Genetic Toxicology
+  version: '1.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SENDIG-GENETOX v1.0
+  - SENDIG-Genetox v1.0
+  editions:
+  - sha256: d125a6841ea0b6d68226fbfb368e7972851bca537987b2b71d7cf27947c77f06
+    pages: 33
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: CDASHIG/1.1.1
+  publisher: CDISC
+  title: CDASH
+  version: 1.1.1
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - CDASHIG v1.1.1
+  editions:
+  - sha256: 68c02c58f6689e9d08ec3a4ecccb245ececa9935052ca928a5df355107c91718
+    pages: 207
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: CDASHIG/2.0
+  publisher: CDISC
+  title: CDASH Implementation Guide
+  version: '2.0'
+  kind: html
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - CDASHIG v2.0
+  editions:
+  - sha256: e7da96d5cae68ac1ab0c69e704c768dcdcfd160446cbb00c4c477c196603a1fb
+- key: CDASHIG/2.1
+  publisher: CDISC
+  title: CDASH Implementation Guide
+  version: '2.1'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - CDASHIG v2.1
+  editions:
+  - sha256: bcd10d114fe808ba1bb31458cebba9c17dce1c7b96d0a1f65b4be10dd4cd7fb5
+    pages: 437
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: CDASHIG/2.2
+  publisher: CDISC
+  title: CDASH Implementation Guide
+  version: '2.2'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - CDASHIG v2.2
+  editions:
+  - sha256: cf5db6056f3a34c46bd809ee01fbe2eeec3441fee391746636fe8fd6e45e517d
+    pages: 424
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: CDASHIG/2.3
+  publisher: CDISC
+  title: CDASH Implementation Guide
+  version: '2.3'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - CDASHIG v2.3
+  editions:
+  - sha256: 6e897c5e83aaf43b356150c870829c2e9e528d12d69ce496ffe066b22675cf46
+    pages: 547
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: CDASH-MODEL/1.0
+  publisher: CDISC
+  title: CDASH Model
+  version: '1.0'
+  kind: html
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - CDASH-MODEL v1.0
+  editions:
+  - sha256: ca07b99bad4890f49400f0dd556f08d90261becc36b3a744cf3b0840a9df98c2
+- key: CDASH-MODEL/1.1
+  publisher: CDISC
+  title: CDASH Model
+  version: '1.1'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - CDASH-MODEL v1.1
+  editions:
+  - sha256: a133a4115c2b91d044842ad2478dfea2d141bc9165514132866929eab85381a8
+    pages: 54
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: CDASH-MODEL/1.2
+  publisher: CDISC
+  title: CDASH Model
+  version: '1.2'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - CDASH-MODEL v1.2
+  editions:
+  - sha256: c9cf23cc1f4e1ce331211e5e792386fbfad030a38cb1b7601bf7b6a6dfcda93b
+    pages: 55
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: CDASH-MODEL/1.3
+  publisher: CDISC
+  title: CDASH Model
+  version: '1.3'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - CDASH-MODEL v1.3
+  editions:
+  - sha256: 2c173f17a1e4d175a2718861c9f3df869398c33f7d8b766fd3410cf1249bd334
+    pages: 64
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: DEFINE-XML/2.0
+  publisher: CDISC
+  title: Define-XML Specification
+  version: '2.0'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - Define-XML v2.0
+  editions:
+  - sha256: bb8ddc78fd558977c5d5a313c22515af43b44ee2f6f8d044a75422e57f39669d
+    pages: 98
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: DEFINE-XML/2.1
+  publisher: CDISC
+  title: Define-XML Specification
+  version: '2.1'
+  kind: pdf
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - Define-XML v2.1
+  editions:
+  - sha256: f2fbb0083225050b8961fd07c01c991ad88b5aa45106330941e306e787d289bd
+    pages: 96
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: SDTM-CR/2.0
+  publisher: CDISC
+  title: SDTM and SDTMIG Conformance Rules
+  version: '2.0'
+  kind: xlsx
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SDTM and SDTMIG Conformance Rules v2.0
+  - SDTM and SDTMIG Conformance Rules 2.0
+  editions:
+  - sha256: 1905dd29bbaaf2e4ccc204d9632c5d822810dbe8395a3d7f0affc02f311c934d
+  sheets:
+  - name: SDTMIG Conformance Rules v2.0
+    idColumns:
+    - header: Rule ID
+      role: rule
+      idPattern: CG\d{4}
+- key: SEND-CR/5.0
+  publisher: CDISC
+  title: SEND Conformance Rules
+  version: '5.0'
+  kind: xlsx
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - SEND Conformance Rules 5.0
+  editions:
+  - sha256: bc84ea2131cb1b509d9eb32fad0f31843d8adcc94ea92e2fc6bdca9dc854d6ab
+  sheets:
+  - name: _GENETOXv1.0_DARTv1.2
+    idColumns:
+    - header: CDISC SEND Rule ID
+      role: rule
+      idPattern: SEND\d+(\.\d+)?
+- key: ADAM-CR/5.0
+  publisher: CDISC
+  title: ADaM Conformance Rules
+  version: '5.0'
+  kind: xlsx
+  landingPage: https://www.cdisc.org/standards
+  aliases:
+  - ADaM Conformance Rules 5.0
+  editions:
+  - sha256: 1a677a885dd9d05b682624581600e0a80f44999920fc19c9417f52debc5adaeb
+  sheets:
+  - name: Rules Catalogue
+    idColumns:
+    - header: Rule ID
+      role: rule
+      idPattern: CR\d+
+- key: DEFINE-XML-CR/2.1
+  publisher: CDISC
+  title: Define-XML v2.1 Conformance Rules
+  version: '2.1'
+  kind: xlsx
+  landingPage: https://www.cdisc.org/standards
+  aliases: []
+  editions:
+  - sha256: 195736a29499fe567004da1b84e12e84ccd3fe69a52d345a399f8e202dd51874
+  sheets:
+  - name: DefineRules
+    idColumns:
+    - header: Rule Identifier
+      role: rule
+      idPattern: \d+
+- key: FDA-VALIDATOR-RULES/1.6
+  publisher: FDA
+  title: FDA Validator Rules
+  version: '1.6'
+  kind: xlsx
+  landingPage: https://www.fda.gov/industry/fda-data-standards-advisory-board/study-data-standards-resources
+  aliases:
+  - FDA Validator Rules v1.6
+  - FDA Validator Rules 1.6
+  editions:
+  - sha256: 80446e6104c9c89ca7ba4e1a3b6646c1ef55f72bb24bf7a65d232fcdae37d13b
+  sheets:
+  - name: FDA Validator Rules v1.6
+    idColumns:
+    - header: FDA Validator Rule ID
+      role: rule
+      idPattern: (CT|SD|SE)\d{4}[A-Z]?
+    - header: Publisher ID
+      role: publisher
+      multiValued: true
+      separator: ','
+      idPattern: FDAB\d{3}|CG\d{4}(\.\d+)?|\d+(\.\d+)*
+- key: FDA-BUSINESS-RULES/1.5
+  publisher: FDA
+  title: FDA Business Rules
+  version: '1.5'
+  kind: xlsx
+  landingPage: https://www.fda.gov/industry/fda-data-standards-advisory-board/study-data-standards-resources
+  aliases:
+  - FDA Business Rules
+  - FDA Business Rules 1.5
+  editions:
+  - sha256: a02f0537b6ab537b3fb96e352728b4fea3ea429a16fd83a9cef24db2784507a6
+  sheets:
+  - name: FDA Business Rules v1.5
+    idColumns:
+    - header: FDA Business Rule ID
+      role: rule
+      idPattern: FDAB\d{3}
+- key: FDA-SDTCG/6.2
+  publisher: FDA
+  title: Study Data Technical Conformance Guide
+  version: '6.2'
+  kind: pdf
+  landingPage: https://www.fda.gov/industry/fda-data-standards-advisory-board/study-data-standards-resources
+  aliases: []
+  appendixPattern: Appendix ?[A-Z]\d*|[A-Z]\d+
+- key: PMDA-VALIDATION-RULES/6.0
+  publisher: PMDA
+  title: PMDA Validation Rules
+  version: '6.0'
+  kind: xlsx
+  landingPage: https://www.pmda.go.jp/english/review-services/reviews/advanced-efforts/0002.html
+  aliases:
+  - PMDA Validation Rules v6.0
+  - PMDA Validation Rules 6.0
+  editions:
+  - sha256: 9949fc0ac28652bdf631a33a57d8b516fc04df2aab11a44a4abe0389d7c8f6fd
+  sheets:
+  - name: SDTM Rules
+    idColumns:
+    - header: RULE ID
+      role: rule
+      idPattern: '[A-Z]{2}\d{4}[A-Z]?'
+  - name: ADaM Rules
+    idColumns:
+    - header: RULE ID
+      role: rule
+      idPattern: '[A-Z]{2}\d{4}[A-Z]?'
+  - name: Define-XML Rules
+    idColumns:
+    - header: RULE ID
+      role: rule
+      idPattern: (DD|OD)\d{4}
+- key: NONE/DATA-INTEGRITY
+  publisher: P-300
+  title: 'No guideline: a data-integrity assertion'
+  version: '1'
+  kind: none
+  aliases:
+  - none — data-integrity assertion (Q22)
+- key: COREJ-CR/1.0
+  publisher: P-300
+  title: COREJ Conformance Rules (this corpus's own rules)
+  version: '1.0'
+  kind: none
+  aliases:
+  - COREJ Conformance Rules 1.0

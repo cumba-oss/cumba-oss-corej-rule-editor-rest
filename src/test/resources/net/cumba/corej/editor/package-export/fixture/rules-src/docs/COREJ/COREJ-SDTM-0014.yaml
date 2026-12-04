@@ -1,0 +1,20 @@
+# Copyright (C) 2025-2026 P-300.com
+# SPDX-License-Identifier: AGPL-3.0-only
+Core: "COREJ-SDTM-0014"
+Citations:
+  COREJ|SDTMIG|3.2||COREJ-SDTM-1011|1:
+  - Cited_Guidance: "As in Findings, --STAT has controlled terminology of NOT DONE."
+    Document: "SDTMIG v3.2"
+    Section: "4.1.5.7"
+  COREJ|SDTMIG|3.3||COREJ-SDTM-1011|1:
+  - Cited_Guidance: "As in Findings, --STAT has controlled terminology of NOT DONE."
+    Document: "SDTMIG v3.3"
+    Section: "4.5.7"
+  COREJ|SDTMIG|3.4||COREJ-SDTM-0014|1:
+  - Cited_Guidance: "(ND)"
+    Document: "SDTMIG v3.4"
+    Section: "6.3.3"
+  COREJ|SDTMIG|3.4||COREJ-SDTM-1011|1:
+  - Cited_Guidance: "As in Findings, --STAT has controlled terminology of NOT DONE."
+    Document: "SDTMIG v3.4"
+    Section: "4.5.7"

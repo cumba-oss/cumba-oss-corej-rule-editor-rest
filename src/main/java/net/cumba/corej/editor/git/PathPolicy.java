@@ -27,6 +27,16 @@ public final class PathPolicy
     public static final List<String> ROOTS = List.of("rules-src/checks", "rules-src/docs",
             "src/test/resources/net/cumba/corej/core/ruletestsuites");
 
+    /**
+     * The files outside {@link #ROOTS} the editor writes through a structured endpoint of their own
+     * — exact paths, never a tree (PLAN-feature-rule-editor-packaging PK-C4, RV-Q42-Q43 H1):
+     * {@code rules-src/package-standards.json}, written only by
+     * {@code PUT /api/packages/standards}. They are {@link #isTracked tracked} (status, commit and
+     * discard include them) but NOT {@link #isAllowed allowed}: {@link #check} — the free-text save
+     * behind {@code PUT /api/files/content} — keeps refusing them.
+     */
+    public static final List<String> TRACKED_FILES = List.of("rules-src/package-standards.json");
+
     private PathPolicy()
     {
     }
@@ -93,6 +103,17 @@ public final class PathPolicy
             }
         }
         return false;
+    }
+
+
+    /**
+     * Whether a normalised path is one the workspace's status, commit and discard cover: a path
+     * {@link #isAllowed} accepts, or exactly one of {@link #TRACKED_FILES}. Never widens
+     * {@link #check}.
+     */
+    public static boolean isTracked(String aPath)
+    {
+        return isAllowed(aPath) || TRACKED_FILES.contains(aPath);
     }
 
 

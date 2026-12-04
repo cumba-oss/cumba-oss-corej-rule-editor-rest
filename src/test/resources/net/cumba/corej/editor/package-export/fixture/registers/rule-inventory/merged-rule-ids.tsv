@@ -1,0 +1,3 @@
+old_id	survivor_id	family	old_scope	old_legs	set_key	round	class
+COREJ-SDTM-0898	COREJ-SDTM-0900	COREJ-SDTM	{"Domains":{"Include":["MH"]}}	SDTMIG 3.3	COREJ-SDTM:COREJ-SDTM-0900	fixture	UNION
+COREJ-SDTM-0899	COREJ-SDTM-0900	COREJ-SDTM	{"Domains":{"Include":["CE"]}}	SDTMIG 3.3,SDTMIG 3.4	COREJ-SDTM:COREJ-SDTM-0900	fixture	FOLD

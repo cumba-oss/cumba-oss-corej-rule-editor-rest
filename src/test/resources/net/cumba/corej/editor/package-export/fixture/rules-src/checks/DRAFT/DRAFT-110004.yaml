@@ -1,0 +1,54 @@
+# Copyright (C) 2025-2026 P-300.com
+# SPDX-License-Identifier: AGPL-3.0-only
+Core:
+  Id: "DRAFT-110004"
+  Status: "Published"
+  Version: "1"
+Description: "Raise an error when the Study Day of Start of Observation (--STDY) is\
+  \ greater than the Study Day of Visit/Collection/Exam (--DY)."
+Executability: "Fully Executable"
+Scope:
+  Classes:
+    Include:
+    - "EVENTS"
+    - "INTERVENTIONS"
+  Domains:
+    Exclude:
+    - "BE"
+Requirements:
+  Variables:
+    All:
+    - "--DY"
+    - "--STDY"
+Check:
+  expression: >-
+    not empty(--STDY) and not empty(--DY) and --STDY > --DY
+Outcome:
+  Message: "--STDY is greater than --DY."
+Standards:
+- Organization: "FDA"
+  Standards:
+  - Name: "SDTMIG"
+    Version: "3.2"
+    References:
+    - Origin: "FDA Validator Rules"
+      Rule_Identifier:
+        Id: "SD1331"
+        Version: "1"
+      Version: "1.6"
+  - Name: "SDTMIG"
+    Version: "3.3"
+    References:
+    - Origin: "FDA Validator Rules"
+      Rule_Identifier:
+        Id: "SD1331"
+        Version: "1"
+      Version: "1.6"
+  - Name: "SDTMIG"
+    Version: "3.4"
+    References:
+    - Origin: "FDA Validator Rules"
+      Rule_Identifier:
+        Id: "SD1331"
+        Version: "1"
+      Version: "1.6"

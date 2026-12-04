@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -24,7 +25,10 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
+import net.cumba.corej.authoring.RuleFamily;
+import net.cumba.corej.authoring.RuleIdMapPackaging;
 import net.cumba.corej.core.VersionInfo;
 import net.cumba.corej.core.model.Rule;
 import net.cumba.corej.core.model.StandardRef;
@@ -87,6 +91,9 @@ public final class RunService
     /** The report code of a run interrupted while its worker ran (a server shutdown). */
     static final String INTERRUPTED = "INTERRUPTED";
 
+    /** The report code of a worker that failed or answered nothing usable. */
+    public static final String WORKER_FAILED = "WORKER_FAILED";
+
     /** How long past the timeout a worker's own watchdog halts it, should the parent not. */
     static final Duration WATCHDOG_MARGIN = Duration.ofSeconds(15);
 
@@ -133,6 +140,7 @@ public final class RunService
         standards = aStandards;
         runsRoot = aWorkspaces.root().resolve(RUNS_DIR);
         Files.createDirectories(runsRoot);
+        sweep(runsRoot);
         pool = new Pool("run", config.getMaxConcurrent(), config.getMaxQueued(),
                 config.getQueueWait(), config.getTimeout());
         anonymousPool = new Pool("anonymous run", config.getAnonymousMaxConcurrent(),
@@ -140,6 +148,46 @@ public final class RunService
                 config.getAnonymousTimeout());
         anonymousLimit = new RateLimiter(config.getAnonymousRunsPerMinute(), Duration.ofMinutes(1));
         engineVersion = engineVersion();
+    }
+
+
+    /**
+     * Deletes everything under {@code .runs/} at start-up (lane-2 review L3): a server that crashed
+     * mid-export leaves its scratch tree there (an export copies its families' rules, up to the
+     * whole corpus). No run or export of this server is in flight yet, and no worker outlives its
+     * parent for long — its own watchdog halts it {@link #WATCHDOG_MARGIN} past its timeout, and
+     * nobody reads its output any more — so every entry is stale.
+     */
+    static void sweep(Path aRunsRoot) throws IOException
+    {
+        List<Path> left;
+        try (Stream<Path> entries = Files.list(aRunsRoot))
+        {
+            left = entries.toList();
+        }
+        for (Path p : left)
+        {
+            deleteTree(p);
+        }
+        if (!left.isEmpty())
+        {
+            LOG.info("deleted {} scratch entries a previous server left under {}", left.size(),
+                    aRunsRoot);
+        }
+    }
+
+
+    /** The signed-in or the anonymous worker pool (tests hold its slots). */
+    Pool pool(boolean anAnonymous)
+    {
+        return anAnonymous ? anonymousPool : pool;
+    }
+
+
+    /** The runs' scratch directory, {@code <workspace-root>/.runs}. */
+    Path runsRoot()
+    {
+        return runsRoot;
     }
 
 
@@ -449,12 +497,337 @@ public final class RunService
         }
     }
 
-    /** A unit of work in a worker slot. */
+    // ---- package export (PLAN-feature-rule-editor-packaging PK-C3) -----------------------------
+
+    /**
+     * An exported package export: the job and the scratch tree it lives in, deleted by
+     * {@link #export(PreparedExport, Slot, ExportSink)}.
+     *
+     * @param job
+     *            what the worker reads
+     * @param scratch
+     *            {@code .runs/<uuid>}
+     */
+    public record PreparedExport(ExportJob job, Path scratch)
+    {
+    }
+
+
+    /** What the caller does with a finished export while its zip still exists. */
     @FunctionalInterface
-    interface Work
+    public interface ExportSink<T>
     {
 
-        RunReport call() throws IOException;
+        /**
+         * Answers the export.
+         *
+         * @param aReport
+         *            the worker's report (aborted, invalid or valid)
+         * @param aZip
+         *            the zip, present exactly when the report is {@link ExportReport#valid()};
+         *            deleted after this returns
+         * @return what the caller answers
+         * @throws IOException
+         *             when the zip cannot be read or answered
+         */
+        T accept(ExportReport aReport, @Nullable Path aZip) throws IOException;
+    }
+
+    /** The trees of the view an export reads: everything the corpus generator reads of a rule. */
+    static final List<String> EXPORT_TREES = List.of(CorpusLayout.CHECKS, CorpusLayout.DOCS);
+
+    /** The single files of the view an export reads, when present. */
+    static final List<String> EXPORT_FILES = List.of(CorpusText.PACKAGE_STANDARDS,
+            ExportExecutor.LICENSE, RuleIdMapPackaging.REGISTER_FILE,
+            RuleIdMapPackaging.BASELINE_FILE);
+
+    /** The exported tree's directory in the scratch. */
+    static final String EXPORT_INPUT = "input";
+
+    /** The worker's output directory in the scratch. */
+    static final String EXPORT_OUTPUT = "output";
+
+    /**
+     * Export the view's packaging inputs into a fresh scratch tree — every {@code .yaml} of the
+     * selected packages' family directories under {@code rules-src/checks} and
+     * {@code rules-src/docs} (lane-2 review M1: never the whole corpus for one package), the
+     * package standards, the licence and the two id-map registers, as the view serves them (an
+     * editor's working tree with its uncommitted changes, a commit for everyone else) — the only
+     * step that reads the source, so the only one that needs the caller's workspace lock. On
+     * failure nothing is left behind.
+     *
+     * <p>
+     * A package's members are found by the family of their {@code Core.Id} ({@link RuleFamily#of}),
+     * and no corpus guard holds a rule's directory equal to it: so a file of an unselected
+     * directory whose NAME is of a selected family is copied too (names only are listed there, no
+     * other file is read), and the worker refuses any file filed under another family than its id's
+     * ({@code FAMILY_DIRECTORY}) — a selective copy never silently drops a member. A {@code .yaml}
+     * directly under a tree (in no family directory) is copied always.
+     * </p>
+     *
+     * @param aSource
+     *            the view
+     * @param somePackages
+     *            the selection
+     * @param anIncludeDraft
+     *            the DRAFT-inclusive shape instead of the release shape
+     * @return the exported job
+     * @throws IOException
+     *             when the view cannot be read or the scratch written
+     */
+    public PreparedExport prepareExport(CorpusSource aSource,
+            List<ExportJob.PackageRef> somePackages, boolean anIncludeDraft)
+        throws IOException
+    {
+        Path scratch = Files.createDirectories(runsRoot.resolve(UUID.randomUUID().toString()));
+        try
+        {
+            Path input = Files.createDirectories(scratch.resolve(EXPORT_INPUT));
+            Path output = Files.createDirectories(scratch.resolve(EXPORT_OUTPUT));
+            Set<String> families = new HashSet<>();
+            somePackages.forEach(p -> families.add(p.family()));
+            for (String tree : EXPORT_TREES)
+            {
+                copyFamilies(aSource, tree, input, families);
+            }
+            for (String file : EXPORT_FILES)
+            {
+                Optional<byte[]> bytes = aSource.read(file);
+                if (bytes.isPresent())
+                {
+                    Path target = input.resolve(file);
+                    Files.createDirectories(target.getParent());
+                    Files.write(target, bytes.get());
+                }
+            }
+            return new PreparedExport(new ExportJob(input.toString(), somePackages, anIncludeDraft,
+                    output.toString()), scratch);
+        }
+        catch (IOException | RuntimeException e)
+        {
+            deleteTree(scratch);
+            throw e;
+        }
+    }
+
+
+    /**
+     * Copies one tree ({@code rules-src/checks} or {@code rules-src/docs}) for a selection: a
+     * selected family's directory whole, of any other directory only the files named into a
+     * selected family, and the {@code .yaml} files directly under the tree.
+     */
+    private static void copyFamilies(CorpusSource aSource, String aTree, Path aTarget,
+            Set<String> someFamilies)
+        throws IOException
+    {
+        for (CorpusSource.TreeEntry e : aSource.list(aTree))
+        {
+            String name = e.name();
+            if (!plainName(name))
+            {
+                continue;
+            }
+            String path = aTree + "/" + name;
+            if (!e.directory())
+            {
+                copyFile(aSource, path, aTarget);
+            }
+            else if (someFamilies.contains(name))
+            {
+                copyTree(aSource, path, aTarget, _ -> true);
+            }
+            else
+            {
+                copyTree(aSource, path, aTarget, file -> someFamilies.contains(RuleFamily
+                        .of(file.substring(0, file.length() - CorpusLayout.YAML.length()))));
+            }
+        }
+    }
+
+
+    /**
+     * Copies the {@code .yaml} files of a view's directory that {@code aWanted} accepts by name,
+     * recursively, under {@code aTarget} at their repository-relative paths.
+     */
+    private static void copyTree(CorpusSource aSource, String aDirectory, Path aTarget,
+            Predicate<String> aWanted)
+        throws IOException
+    {
+        for (CorpusSource.TreeEntry e : aSource.list(aDirectory))
+        {
+            String name = e.name();
+            if (!plainName(name))
+            {
+                continue;
+            }
+            String path = aDirectory + "/" + name;
+            if (e.directory())
+            {
+                copyTree(aSource, path, aTarget, aWanted);
+            }
+            else if (name.endsWith(CorpusLayout.YAML) && aWanted.test(name))
+            {
+                copyFile(aSource, path, aTarget);
+            }
+        }
+    }
+
+
+    /**
+     * Whether an entry name from the source is a plain file name: {@code .}, {@code ..}, a
+     * separator or a hidden name is skipped — the corpus trees hold none, and the scratch must
+     * never be left.
+     */
+    private static boolean plainName(String aName)
+    {
+        return !aName.isEmpty() && aName.charAt(0) != '.' && aName.indexOf('/') < 0
+                && aName.indexOf('\\') < 0;
+    }
+
+
+    /** Copies one {@code .yaml} file of the view to its repository-relative path. */
+    private static void copyFile(CorpusSource aSource, String aPath, Path aTarget)
+        throws IOException
+    {
+        if (!aPath.endsWith(CorpusLayout.YAML))
+        {
+            return;
+        }
+        Optional<byte[]> bytes = aSource.read(aPath);
+        if (bytes.isPresent())
+        {
+            Path target = aTarget.resolve(aPath);
+            Files.createDirectories(target.getParent());
+            Files.write(target, bytes.get());
+        }
+    }
+
+    /**
+     * A worker slot of a pool, taken by {@link #reserve} BEFORE an export's input is prepared
+     * (lane-2 review M1: a full pool refuses before anything is copied, and nothing is copied for a
+     * request that would then be refused); released by
+     * {@link #export(PreparedExport, Slot, ExportSink)} as soon as the worker ended, else by
+     * {@link #close()} (try-with-resources). Closing twice releases once.
+     */
+    public static final class Slot implements AutoCloseable
+    {
+
+        private final Pool slotPool;
+
+        private final AtomicBoolean released = new AtomicBoolean();
+
+        Slot(Pool aPool)
+        {
+            slotPool = aPool;
+        }
+
+
+        /** The worker timeout of the slot's pool. */
+        Duration timeout()
+        {
+            return slotPool.timeout;
+        }
+
+
+        @Override
+        public void close()
+        {
+            if (released.compareAndSet(false, true))
+            {
+                slotPool.release();
+            }
+        }
+    }
+
+    /**
+     * Takes a worker slot of the ticket's pool for an export, before its input is prepared. The
+     * wait for a slot is the pool's queue wait — kind 1, bounded by {@code editor.run.queue-wait},
+     * expiring as {@code 503 RUN_BUSY} — and the caller holds no workspace lock while it waits.
+     *
+     * @throws EditorException
+     *             {@code 503 RUN_BUSY} when the pool and its queue are full, or no slot came free
+     *             within the queue wait
+     */
+    public Slot reserve(Ticket aTicket)
+    {
+        Pool p = aTicket.anonymous() ? anonymousPool : pool;
+        if (!p.acquire())
+        {
+            throw p.busy();
+        }
+        return new Slot(p);
+    }
+
+
+    /**
+     * The export worker in the reserved slot, the slot released, then {@code aSink} with the report
+     * and the zip, then the scratch tree deleted — the caller holds no workspace lock here, and the
+     * slot is released before the sink runs (answering a slow client holds no worker).
+     */
+    public <T> T export(PreparedExport anExport, Slot aSlot, ExportSink<T> aSink) throws IOException
+    {
+        try
+        {
+            ExportReport report;
+            try (aSlot)
+            {
+                report = spawnExport(anExport, aSlot.timeout());
+            }
+            Path zip = Path.of(anExport.job().outputDir(), ExportJob.ZIP);
+            return aSink.accept(report, report.valid() && Files.isRegularFile(zip) ? zip : null);
+        }
+        finally
+        {
+            deleteTree(anExport.scratch());
+        }
+    }
+
+
+    /** The export worker, its stops mapped to an aborted report as a run's are. */
+    ExportReport spawnExport(PreparedExport anExport, Duration aTimeout) throws IOException
+    {
+        Launched w = launch(Json.writeBytes(anExport.job()), List.of(RunWorker.EXPORT),
+                anExport.scratch(), aTimeout);
+        return switch (w.end())
+        {
+        case INTERRUPTED -> ExportReport.stopped(INTERRUPTED,
+                "the export was interrupted before its worker finished (e.g. server shutdown)"
+                        + " and the worker was killed",
+                w.millis());
+        case TIMEOUT -> ExportReport.stopped("TIMEOUT", "the export exceeded "
+                + aTimeout.toSeconds() + " s and was killed — export fewer packages at once",
+                w.millis());
+        case TOO_LARGE -> ExportReport.stopped(TOO_LARGE, "the export's report exceeded "
+                + config.getMaxReportBytes() / (1024 * 1024) + " MiB and the worker was killed",
+                w.millis());
+        case FAILED -> ExportReport.stopped(WORKER_FAILED, "the export worker ended with exit code "
+                + w.exit() + heapNote(w.exit()) + " — the server log has its output", w.millis());
+        case ANSWERED -> exportReport(w);
+        };
+    }
+
+
+    private static ExportReport exportReport(Launched aWorker)
+    {
+        try (InputStream in = aWorker.stdout().stream())
+        {
+            return Json.read(in, ExportReport.class);
+        }
+        catch (IOException | RuntimeException e)
+        {
+            LOG.warn("export worker answered no report: {}", aWorker.stderr().text(), e);
+            return ExportReport.stopped(WORKER_FAILED,
+                    "the export worker answered no report — the server log has its output",
+                    aWorker.millis());
+        }
+    }
+
+    /** A unit of work in a worker slot. */
+    @FunctionalInterface
+    interface Work<T>
+    {
+
+        T call() throws IOException;
     }
 
 
@@ -492,7 +865,7 @@ public final class RunService
         }
 
 
-        RunReport withSlot(Work aWork) throws IOException
+        <T> T withSlot(Work<T> aWork) throws IOException
         {
             if (!acquire())
             {
@@ -504,12 +877,23 @@ public final class RunService
             }
             finally
             {
-                running.release();
+                release();
             }
         }
 
 
-        private boolean acquire()
+        /** Gives back a slot taken with {@link #acquire()}. */
+        void release()
+        {
+            running.release();
+        }
+
+
+        /**
+         * A slot at once, else a place in the queue and a slot within {@code queueWait} (kind 1,
+         * bounded; false on expiry, on a full queue and on an interrupt).
+         */
+        boolean acquire()
         {
             try
             {
@@ -564,13 +948,27 @@ public final class RunService
         }
 
 
+        /** Takes every free slot at once and answers how many (tests: a full pool, no thread). */
+        int takeAll()
+        {
+            return running.drainPermits();
+        }
+
+
+        /** Gives back slots taken with {@link #takeAll()} (tests). */
+        void giveBack(int aSlots)
+        {
+            running.release(aSlots);
+        }
+
+
         int queued()
         {
             return queued.get();
         }
 
 
-        private EditorException busy()
+        EditorException busy()
         {
             return new EditorException(HttpStatus.SERVICE_UNAVAILABLE, "RUN_BUSY",
                     "every " + name + " worker is busy and the queue is full (" + maxConcurrent
@@ -584,8 +982,102 @@ public final class RunService
      */
     RunReport spawn(RunJob aJob, Duration aTimeout) throws IOException
     {
+        Launched w = launch(Json.writeBytes(aJob), List.of(), Path.of(aJob.sidecarRoot()),
+                aTimeout);
+        return switch (w.end())
+        {
+        case INTERRUPTED -> RunReport
+                .stopped("ABORTED", INTERRUPTED,
+                        "the run was interrupted before its worker finished (e.g. server "
+                                + "shutdown) and the worker was killed",
+                        List.of(), w.millis(), "child");
+        case TIMEOUT -> RunReport.stopped("ABORTED", "TIMEOUT",
+                "the run exceeded " + aTimeout.toSeconds()
+                        + " s and was killed — a catastrophic expression or an exhausting join?",
+                List.of(), w.millis(), "child");
+        case TOO_LARGE -> RunReport.stopped("ABORTED", TOO_LARGE,
+                "the run's report exceeded " + config.getMaxReportBytes() / (1024 * 1024)
+                        + " MiB and the worker was killed — too many findings for the "
+                        + "editor; narrow the scenario",
+                List.of(), w.millis(), "child");
+        case FAILED -> RunReport.stopped(
+                "ABORTED", WORKER_FAILED, "the run worker ended with exit code " + w.exit()
+                        + heapNote(w.exit()) + " — the server log has its output",
+                List.of(), w.millis(), "child");
+        case ANSWERED -> report(w);
+        };
+    }
+
+
+    private RunReport report(Launched aWorker)
+    {
+        try (InputStream in = aWorker.stdout().stream())
+        {
+            return Json.read(in, RunReport.class).withTiming(aWorker.millis(), "child");
+        }
+        catch (IOException | RuntimeException e)
+        {
+            LOG.warn("run worker answered no report: {}", aWorker.stderr().text(), e);
+            return RunReport.stopped("ABORTED", WORKER_FAILED,
+                    "the run worker answered no report — the server log has its output", List.of(),
+                    aWorker.millis(), "child");
+        }
+    }
+
+
+    /** The out-of-memory note of a worker's exit code 3 ({@code -XX:+ExitOnOutOfMemoryError}). */
+    private String heapNote(int anExit)
+    {
+        return anExit == 3
+                ? " (out of memory: the heap cap " + config.getMaxHeap() + " was exhausted)"
+                : "";
+    }
+
+    /** How a worker ended. */
+    enum End
+    {
+        /** It exited 0 with something on stdout. */
+        ANSWERED,
+        /** The caller was interrupted while it ran; it was killed. */
+        INTERRUPTED,
+        /** It ran past the timeout; it was killed. */
+        TIMEOUT,
+        /** It answered more than {@code max-report-bytes}; it was killed. */
+        TOO_LARGE,
+        /** It exited non-zero, or 0 without an answer. */
+        FAILED
+    }
+
+
+    /**
+     * A finished worker.
+     *
+     * @param end
+     *            how it ended
+     * @param exit
+     *            its exit code ({@link End#ANSWERED} / {@link End#FAILED})
+     * @param stdout
+     *            its answer
+     * @param stderr
+     *            the tail of its stderr
+     * @param millis
+     *            its wall-clock time
+     */
+    record Launched(End end, int exit, Collector stdout, Bounded stderr, long millis)
+    {
+    }
+
+    /**
+     * Starts a worker JVM ({@link RunWorker}, with {@code someArgs}) in {@code aDirectory}, feeds
+     * it the job from its own thread and waits for it up to {@code aTimeout} — counted from the
+     * start (security review L5), a bounded wait whose expiry kills the worker
+     * ({@link End#TIMEOUT}); an interrupt kills it too ({@link End#INTERRUPTED}). Every later wait
+     * (the kill, the pumps) is bounded as well.
+     */
+    Launched launch(byte[] aJob, List<String> someArgs, Path aDirectory, Duration aTimeout)
+        throws IOException
+    {
         long t0 = System.nanoTime();
-        byte[] job = Json.writeBytes(aJob);
         List<String> command = new ArrayList<>();
         command.add(javaCommand());
         command.add("-Xmx" + config.getMaxHeap());
@@ -599,8 +1091,9 @@ public final class RunService
         command.add("-cp");
         command.add(classpath());
         command.add(RunWorker.class.getName());
+        command.addAll(someArgs);
         ProcessBuilder pb = new ProcessBuilder(command);
-        pb.directory(Path.of(aJob.sidecarRoot()).toFile());
+        pb.directory(aDirectory.toFile());
         Map<String, String> env = pb.environment();
         Map<String, String> kept = workerEnvironment(env);
         env.clear();
@@ -610,11 +1103,12 @@ public final class RunService
         Thread errPump = pump(process.getErrorStream(), stderr);
         Collector stdout = new Collector(config.getMaxReportBytes(), process::destroyForcibly);
         Thread outPump = pump(process.getInputStream(), stdout);
-        Thread feeder = feed(process, job);
+        Thread feeder = feed(process, aJob);
         boolean finished;
         boolean interrupted = false;
         try
         {
+            // bounded: the run timeout (editor.run.timeout / anonymous-timeout); its expiry kills
             finished = process.waitFor(aTimeout.toMillis(), TimeUnit.MILLISECONDS);
         }
         catch (InterruptedException e)
@@ -640,16 +1134,10 @@ public final class RunService
             if (interrupted)
             {
                 LOG.warn("run worker killed: the run was interrupted (pid {})", process.pid());
-                return RunReport.stopped("ABORTED", INTERRUPTED,
-                        "the run was interrupted before its worker finished (e.g. server "
-                                + "shutdown) and the worker was killed",
-                        List.of(), millis(t0), "child");
+                return new Launched(End.INTERRUPTED, -1, stdout, stderr, millis(t0));
             }
             LOG.warn("run worker killed after {} (pid {})", aTimeout, process.pid());
-            return RunReport.stopped("ABORTED", "TIMEOUT", "the run exceeded "
-                    + aTimeout.toSeconds()
-                    + " s and was killed — a catastrophic expression or an exhausting join?",
-                    List.of(), millis(t0), "child");
+            return new Launched(End.TIMEOUT, -1, stdout, stderr, millis(t0));
         }
         join(feeder);
         join(outPump);
@@ -658,36 +1146,15 @@ public final class RunService
         {
             LOG.warn("run worker answered more than {} bytes and was killed (pid {})",
                     config.getMaxReportBytes(), process.pid());
-            return RunReport.stopped("ABORTED", TOO_LARGE,
-                    "the run's report exceeded " + config.getMaxReportBytes() / (1024 * 1024)
-                            + " MiB and the worker was killed — too many findings for the "
-                            + "editor; narrow the scenario",
-                    List.of(), millis(t0), "child");
+            return new Launched(End.TOO_LARGE, -1, stdout, stderr, millis(t0));
         }
         int exit = process.exitValue();
         if (exit != 0 || stdout.size() == 0)
         {
             LOG.warn("run worker exit {}: {}", exit, stderr.text());
-            return RunReport.stopped("ABORTED", "WORKER_FAILED",
-                    "the run worker ended with exit code " + exit
-                            + (exit == 3
-                                    ? " (out of memory: the heap cap " + config.getMaxHeap()
-                                            + " was exhausted)"
-                                    : "")
-                            + " — the server log has its output",
-                    List.of(), millis(t0), "child");
+            return new Launched(End.FAILED, exit, stdout, stderr, millis(t0));
         }
-        try (InputStream in = stdout.stream())
-        {
-            return Json.read(in, RunReport.class).withTiming(millis(t0), "child");
-        }
-        catch (RuntimeException e)
-        {
-            LOG.warn("run worker answered no report: {}", stderr.text(), e);
-            return RunReport.stopped("ABORTED", "WORKER_FAILED",
-                    "the run worker answered no report — the server log has its output", List.of(),
-                    millis(t0), "child");
-        }
+        return new Launched(End.ANSWERED, exit, stdout, stderr, millis(t0));
     }
 
 

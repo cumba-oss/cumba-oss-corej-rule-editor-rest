@@ -1,0 +1,77 @@
+{
+  "standards" : [ {
+    "id" : "sdtmig/3-4",
+    "role" : "primary"
+  } ],
+  "rules" : {
+    "COREJ-SDTM-0014" : {
+      "Authorities" : [ {
+        "Organization" : "COREJ",
+        "Rule_Ids" : [ "COREJ-SDTM-1011", "COREJ-SDTM-0014" ]
+      } ],
+      "Core" : {
+        "Id" : "COREJ-SDTM-0014",
+        "Status" : "Published",
+        "Version" : "1"
+      },
+      "Description" : "Raise an error when --STAT is populated with a value other than 'NOT DONE'.",
+      "Executability" : "Fully Executable",
+      "Scope" : {
+        "Domains" : {
+          "Include" : [ "EG", "PR" ]
+        }
+      },
+      "Requirements" : {
+        "Variables" : {
+          "All" : [ "--STAT:C" ]
+        }
+      },
+      "Check" : {
+        "expression" : "not empty(--STAT) and --STAT != \"NOT DONE\""
+      },
+      "Outcome" : {
+        "Message" : "--STAT holds a value other than 'NOT DONE'; --STAT must be 'NOT DONE' or empty."
+      }
+    },
+    "COREJ-SDTM-0900" : {
+      "Authorities" : [ {
+        "Organization" : "COREJ",
+        "Rule_Ids" : [ "COREJ-SDTM-0900" ]
+      } ],
+      "Core" : {
+        "Id" : "COREJ-SDTM-0900",
+        "Status" : "Published",
+        "Version" : "1"
+      },
+      "Description" : "Raise an error when --STAT is populated with a value other than 'NOT DONE'.",
+      "Executability" : "Fully Executable",
+      "Scope" : {
+        "Domains" : {
+          "Include" : [ "PR" ]
+        }
+      },
+      "Requirements" : {
+        "Variables" : {
+          "All" : [ "--STAT:C" ]
+        }
+      },
+      "Check" : {
+        "expression" : "not empty(--STAT) and --STAT != \"NOT DONE\""
+      },
+      "Outcome" : {
+        "Message" : "--STAT holds a value other than 'NOT DONE'; --STAT must be 'NOT DONE' or empty."
+      }
+    }
+  },
+  "ruleIdMap" : {
+    "COREJ-SDTM-0899" : {
+      "survivor" : "COREJ-SDTM-0900",
+      "class" : "ALIGN",
+      "scope" : {
+        "Domains" : {
+          "Include" : [ "CE" ]
+        }
+      }
+    }
+  }
+}

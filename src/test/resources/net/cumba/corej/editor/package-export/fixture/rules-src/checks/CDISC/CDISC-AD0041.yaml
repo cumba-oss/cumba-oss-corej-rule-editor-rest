@@ -1,0 +1,79 @@
+# Copyright (C) 2025-2026 P-300.com
+# SPDX-License-Identifier: AGPL-3.0-only
+Core:
+  Id: "CDISC-AD0041"
+  Status: "Published"
+  Version: "1"
+Description: "Raise an error when a numeric variable with a suffix of DT does not\
+  \ have a date format"
+Executability: "Not Executable"
+ExecutabilityHint:
+  Category: "not executable"
+  Detail: "Parked (catalog corpus queue T13 'a display format the guide does not constrain\
+    \ - and two families reject each other's output', rule round 2026-10-15-b, owner\
+    \ 2026-10-17 'Catalog queue is in'): ADaMIG states no display-format requirement\
+    \ for a numeric date, time or datetime: 1.1 Section 3.1.2 note [1], 1.2 / 1.3\
+    \ Section 3.1.2 note [1], 'The ISO formats used in the ADaM Date Value column\
+    \ are for the purposes of illustration, and are not intended to imply any type\
+    \ of display standard or requirement. The DT variable is numeric and the producer\
+    \ will determine the appropriate display format.' Its only sentence on formats\
+    \ is a 'should' (1.0 Section 3, General Timing Variable Conventions item 1: 'Numeric\
+    \ dates, times and datetimes should be formatted, so as to be human readable with\
+    \ no loss of precision'; 1.1 - 1.3 Section 3.1.2 item 1, in 1.2 / 1.3 'Numeric\
+    \ date, time, and datetime variables should be formatted, so as to be human-readable\
+    \ with no loss of precision'), which no closed list of SAS format names implements.\
+    \ The rule and its twin PMDA-AD0041 each accept SAS formats the other rejects,\
+    \ so no producer could satisfy both. The row stays documented here."
+Scope:
+  Domains:
+    Include:
+    - "ALL"
+Check:
+  expression: >-
+    ends_with(varname(), "DT", case_sensitive=false) and var_type() == "Num" and var_format() !~
+    /(?i)^(DATE(?!TIME|AMPM)|DDMMYY|MMDDYY|YYMMDD|E8601DA|IS8601DA|B8601DA|EURDFDN|EURDFDE|JULDAY|JULIAN|MONYY|DOWNAME|WEEKDATE|WORDDATE|YYMM|YYMON|MMYY|YEAR|MONTH|DAY|QTR|NLDATE|MINGUO|NENGO)/
+Outcome:
+  Message: "A numeric variable with a suffix of DT has a format that is not a date\
+    \ format"
+Source:
+  Class: "ALL"
+  Variable_or_Item: "*DT"
+  Natural_Language_Rule_Failure_Criteria: "A numeric variable with a suffix of DT\
+    \ does not have a date format"
+  Rule_Failure_Criteria: "Variable does not have a date format"
+  Condition_Failure: "Numeric variable with a suffix of DT"
+Standards:
+- Organization: "CDISC"
+  Standards:
+  - Name: "ADaMIG"
+    Version: "1.0"
+    References:
+    - Origin: "ADaM Conformance Rules"
+      Rule_Identifier:
+        Id: "CR41"
+        Version: "1"
+      Version: "5.0"
+  - Name: "ADaMIG"
+    Version: "1.1"
+    References:
+    - Origin: "ADaM Conformance Rules"
+      Rule_Identifier:
+        Id: "CR41"
+        Version: "1"
+      Version: "5.0"
+  - Name: "ADaMIG"
+    Version: "1.2"
+    References:
+    - Origin: "ADaM Conformance Rules"
+      Rule_Identifier:
+        Id: "CR41"
+        Version: "1"
+      Version: "5.0"
+  - Name: "ADaMIG"
+    Version: "1.3"
+    References:
+    - Origin: "ADaM Conformance Rules"
+      Rule_Identifier:
+        Id: "CR41"
+        Version: "1"
+      Version: "5.0"

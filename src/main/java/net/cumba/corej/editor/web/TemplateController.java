@@ -6,9 +6,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import net.cumba.corej.authoring.RuleFamily;
 import net.cumba.corej.authoring.RuleTemplates;
+import net.cumba.corej.authoring.TigLegPackages;
 import net.cumba.corej.editor.corpus.CorpusLayout;
 import net.cumba.corej.editor.corpus.NamedIdIndex;
 import net.cumba.corej.editor.error.Errors;
@@ -38,6 +41,18 @@ import org.springframework.web.bind.annotation.RestController;
 public class TemplateController
 {
 
+    /** The empty first {@code Standards} entry of the general template. */
+    static final String PREFILL_ENTRY = "\n  - Name:\n    Version:\n";
+
+    /** The empty {@code Substandard} of that entry. */
+    static final String PREFILL_SUBSTANDARD = "\n    Substandard:\n";
+
+    /** A standard name the prefill writes into a quoted YAML scalar: nothing to escape. */
+    private static final Pattern STANDARD = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._ -]{0,63}");
+
+    /** A version the prefill writes: letters and digits, dot- or dash-separated. */
+    private static final Pattern VERSION = Pattern.compile("[A-Za-z0-9]+([.-][A-Za-z0-9]+)*");
+
     private final Access access;
 
     private final NamedIdIndex named;
@@ -57,17 +72,21 @@ public class TemplateController
     }
 
     /**
-     * {@code GET /api/templates/rule?id=&openIds=}: the check and docs texts of a new rule from the
-     * general template, their paths and the scenario directory, and the warnings of the id check —
-     * a letter code the family does not use, an id that differs from one of the family's checks
-     * only by dashes ({@link RuleTemplates#idWarnings}), and an id named in a register, the
-     * documentation or the test sources, which may be a retired or reserved one.
+     * {@code GET /api/templates/rule?id=&openIds=&standard=&version=}: the check and docs texts of
+     * a new rule from the general template, their paths and the scenario directory, and the
+     * warnings of the id check — a letter code the family does not use, an id that differs from one
+     * of the family's checks only by dashes ({@link RuleTemplates#idWarnings}), and an id named in
+     * a register, the documentation or the test sources, which may be a retired or reserved one.
+     * With the parameters standard= and version= (PLAN-feature-rule-editor-packaging: "new rule in
+     * this package"), the template's first {@code Standards} entry names that package
+     * ({@link #prefill}).
      *
      * @throws net.cumba.corej.editor.error.EditorException
      *             403 {@code READ_ONLY} for a read-only session; 409 {@code TAG_VIEW} while the
      *             session looks at a tag; 400 {@code BAD_REQUEST} for an id its family's grammar
-     *             refuses; 409 {@code RULE_EXISTS} for an id the view has (check, docs or
-     *             scenarios) or the client holds open ({@code openIds}); and as {@link Access#read}
+     *             refuses, or a standard= without a version= (or the reverse) or either malformed;
+     *             409 {@code RULE_EXISTS} for an id the view has (check, docs or scenarios) or the
+     *             client holds open ({@code openIds}); and as {@link Access#read}
      * @throws IOException
      *             when the corpus cannot be read
      */
@@ -76,6 +95,8 @@ public class TemplateController
     public Dtos.RuleTemplate rule(@AuthenticationPrincipal @Nullable SessionUser aUser,
             @RequestParam("id") String aId,
             @RequestParam(value = "openIds", required = false) @Nullable List<String> aOpenIds,
+            @RequestParam(value = "standard", required = false) @Nullable String aStandard,
+            @RequestParam(value = "version", required = false) @Nullable String aVersion,
             HttpServletRequest aRequest)
         throws IOException
     {
@@ -96,6 +117,13 @@ public class TemplateController
         if (problem != null)
         {
             throw Errors.badRequest(id + ": " + problem);
+        }
+        boolean malformed = aStandard != null && aVersion != null
+                && (!STANDARD.matcher(aStandard).matches() || !VERSION.matcher(aVersion).matches());
+        if ((aStandard == null) != (aVersion == null) || malformed)
+        {
+            throw Errors.badRequest("standard and version come together: a standard name and a"
+                    + " version (letters and digits, '.' or '-' between them)");
         }
         String family = RuleFamily.of(id);
         String checkPath = CorpusLayout.checkPath(family, id);
@@ -137,8 +165,50 @@ public class TemplateController
         elsewhere.ifPresent(n -> warnings.add("This id is named in " + n.files() + " corpus "
                 + (n.files() == 1 ? "file" : "files") + " (first: " + n.first()
                 + "); it may be a retired or reserved id. Check your id registry before using it."));
-        return new Dtos.RuleTemplate(family, checkPath, RuleTemplates.general(id), docsPath,
+        String checkText = RuleTemplates.general(id);
+        if (aStandard != null && aVersion != null)
+        {
+            checkText = prefill(checkText, aStandard, aVersion);
+        }
+        return new Dtos.RuleTemplate(family, checkPath, checkText, docsPath,
                 RuleTemplates.generalDocs(id), scenarioDir, warnings);
+    }
+
+
+    /**
+     * The template's first {@code Standards} entry naming the package {@code (aStandard, aVersion)}
+     * — {@code Name} and {@code Version}, and for a TIG leg package ({@code TIG-SDTM}, …) the
+     * binding the corpus packs into it: {@code Name: "TIG"} with the leg in {@code Substandard}
+     * ({@link TigLegPackages}). Every other field stays as the template has it.
+     *
+     * @throws IllegalStateException
+     *             when the template no longer holds the empty entry this fills (the authoring API's
+     *             template changed shape; {@code TemplateApiTest} pins it)
+     */
+    static String prefill(String aTemplate, String aStandard, String aVersion)
+    {
+        String leg = TigLegPackages.legOf(aStandard);
+        String name = leg == null ? aStandard : TigLegPackages.TIG;
+        String out = replaceOnce(aTemplate, PREFILL_ENTRY,
+                "\n  - Name: \"" + name + "\"\n    Version: \"" + aVersion + "\"\n");
+        if (leg != null)
+        {
+            out = replaceOnce(out, PREFILL_SUBSTANDARD,
+                    "\n    Substandard: \"" + leg.toUpperCase(Locale.ROOT) + "\"\n");
+        }
+        return out;
+    }
+
+
+    private static String replaceOnce(String aText, String aFind, String aReplacement)
+    {
+        int at = aText.indexOf(aFind);
+        if (at < 0 || aText.indexOf(aFind, at + 1) >= 0)
+        {
+            throw new IllegalStateException(
+                    "the rule template holds no single empty Standards entry to prefill");
+        }
+        return aText.substring(0, at) + aReplacement + aText.substring(at + aFind.length());
     }
 
 

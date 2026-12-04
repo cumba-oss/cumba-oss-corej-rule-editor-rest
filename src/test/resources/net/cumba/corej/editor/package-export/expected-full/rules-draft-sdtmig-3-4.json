@@ -1,0 +1,40 @@
+{
+  "standards" : [ {
+    "id" : "sdtmig/3-4",
+    "role" : "primary"
+  } ],
+  "rules" : {
+    "DRAFT-110004" : {
+      "Authorities" : [ {
+        "Organization" : "FDA",
+        "Rule_Ids" : [ "SD1331" ]
+      } ],
+      "Core" : {
+        "Id" : "DRAFT-110004",
+        "Status" : "Published",
+        "Version" : "1"
+      },
+      "Description" : "Raise an error when the Study Day of Start of Observation (--STDY) is greater than the Study Day of Visit/Collection/Exam (--DY).",
+      "Executability" : "Fully Executable",
+      "Scope" : {
+        "Classes" : {
+          "Include" : [ "EVENTS", "INTERVENTIONS" ]
+        },
+        "Domains" : {
+          "Exclude" : [ "BE" ]
+        }
+      },
+      "Requirements" : {
+        "Variables" : {
+          "All" : [ "--DY", "--STDY" ]
+        }
+      },
+      "Check" : {
+        "expression" : "not empty(--STDY) and not empty(--DY) and --STDY > --DY"
+      },
+      "Outcome" : {
+        "Message" : "--STDY is greater than --DY."
+      }
+    }
+  }
+}

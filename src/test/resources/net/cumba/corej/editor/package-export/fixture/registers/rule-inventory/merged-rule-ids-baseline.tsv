@@ -1,0 +1,5 @@
+# fixture marker: a baseline release placed, COREJ-SDTM-0898 merged before it (unshipped),
+# COREJ-SDTM-0899 after it (shipped: the export carries its row)
+key	value
+baseline	v9.9.9
+unshipped	COREJ-SDTM-0898

@@ -1,0 +1,72 @@
+{
+  "_about": [
+    "Which CDISC Library standards each rule package runs against (Plan 2, R6/R9/R10).",
+    "Read by RuleCorpusGenerator at PACKAGING time and written into every rules-*.json and into",
+    "packages.json. It is DATA on purpose: before Plan 2 the ADaMIG -> SDTMIG companion pairing",
+    "lived in engine code (CompanionSdtmDefaults.ADAMIG_TO_SDTMIG), so changing a mapping needed an",
+    "engine release. R13: this pairing is a HOUSE CONVENTION - CDISC does not publish it - which is",
+    "why it belongs here. The IG -> Model link, which CDISC DOES publish, is deliberately NOT here;",
+    "it is read from the product's own _links.model.href (see the plan's Phase 3b guard).",
+    "",
+    "'{version}' expands to the package version in dash form (3.1.2 -> 3-1-2).",
+    "Ids are LIBRARY PRODUCT TOKENS, not package short names - the two are different vocabularies",
+    "and neither is derivable from the other (measured: the flat form 'sendig-dart-1-1' resolves to",
+    "nothing; the slash form 'sendig/dart-1-1' resolves). Always use the slash form.",
+    "",
+    "A standard absent from this map declares nothing, and a run selecting such a package needs an",
+    "explicit --metadata-products."
+  ],
+  "standards": {
+    "SDTMIG": {
+      "primary": ["sdtmig/{version}"]
+    },
+    "SDTMIG-MD": {
+      "_note": "The SDTMIG for medical devices (SDTMIG-MD 1.0 / 1.1), its own standard with its own packages (owner MD-Q3 (a), 2026-11-19; meta PLAN-corej-sdtm-companion-igs). The store serves sdtmig/md-1-0 and sdtmig/md-1-1. A package of it runs on its own: one run binds one SDTM-family product, so selecting it beside an SDTMIG package reads only the first package's product (probe 4; the owner decides how a device study reaches both, MD-Q4).",
+      "primary": ["sdtmig/md-{version}"]
+    },
+    "SENDIG": {
+      "primary": ["sendig/{version}"]
+    },
+    "CDASHIG": {
+      "_note": "PLAN-corej-cdash-family (catalog Q361): the COREJ-CDASH rules check collected data in CDASH shape. Since PLAN-corej-engine-cdash-metadata the engine serves CDASHIG: a cdashig/{version} selection runs as the CDASH standard kind on the store's CDASH provider (field order, labels, data types, the CDASH core HR / R/C / O and the field codelists), binding its CDASH CT and its SDTM CT together; the library-reading COREJ-CDASH rules (CT membership, the HR fields, the CO field names) read it, and a read CDASHIG has no answer for SKIPs per call. The store holds cdashig/1-1-1, 2-0, 2-1, 2-2 and 2-3 (CdashStoreViewStoreTest binds 1-1-1 and 2-0 from the store in CDASH mode; PLAN-corej-coverage-four-families C1b / C1a land rules-corej-cdashig-1-1-1 / -2-0); a configured store whose catalogue lacks cdashig/{version} fails the run loud at product resolution (REVIEW-LAND L5).",
+      "primary": ["cdashig/{version}"]
+    },
+    "SENDIG-AR": {
+      "primary": ["sendig/ar-{version}"]
+    },
+    "SENDIG-DART": {
+      "_note": "sendig/dart-1-2 is not served by the CDISC Library - /mdr/products lists only dart-1-1, and the pickle has no standards/ key for it. The engine seeds it into the metadata store from the E14 seed supplement (a one-time extract of the printed SENDIG-DART 1.2, ignored once a source serves the key; PLAN-seed-sendig-dart-1-2), so the two dart-1-2 packages resolve on a store seeded by that build. On an older store a run selecting one fails loud and says to re-seed (owner ruling Q1; plan D8). DART 1.2 also exists in the RULES dictionary namespace (sendig-dart/1-2) - CDISC published its rules but not its IG metadata product.",
+      "primary": ["sendig/dart-{version}"]
+    },
+    "SENDIG-GENETOX": {
+      "primary": ["sendig/genetox-{version}"]
+    },
+    "ADaMIG": {
+      "_note": "companionByVersion is the table that used to be CompanionSdtmDefaults.ADAMIG_TO_SDTMIG. R10: a version absent here declares NO companion and its standard_domains rules SKIP loudly - there is deliberately no 'newest SDTMIG' fallback any more.",
+      "primary": ["adam/adamig-{version}"],
+      "companionByVersion": {
+        "1-0": ["sdtmig/3-1-2"],
+        "1-1": ["sdtmig/3-2"],
+        "1-2": ["sdtmig/3-3"],
+        "1-3": ["sdtmig/3-4"]
+      }
+    },
+    "TIG-SDTM": {
+      "_note": "PLAN-engine-tig-standard-runs TX-D7 / PN-C11: TIG (an Integrated Standard) is packaged PER LEG. A TIG rule binds Name TIG with its leg in Substandard; the generator packs it into its leg's package (standard TIG-<LEG>, version 1.0, file rules-<family>-tig-<leg>-1-0), whose ONE primary sets the run's leg, kind, core vocabulary and run standard - the released rule JSON keeps no Standards, so the package is the only carrier of the leg. A TIG binding without a known Substandard is a packaging error. The four legs are the store's products standards/tig/1-0/{sdtm,send,cdash,adam}.",
+      "primary": ["tig/{version}/sdtm"]
+    },
+    "TIG-SEND": {
+      "primary": ["tig/{version}/send"]
+    },
+    "TIG-CDASH": {
+      "primary": ["tig/{version}/cdash"]
+    },
+    "TIG-ADAM": {
+      "_note": "TX-D10: the ADaM leg's companion is the TIG SDTM leg, declared here in the one shape the packaging reads (as ADaMIG's companionByVersion), so a run (R7 appends companions) and the .cdt harness wrap the same companion.",
+      "primary": ["tig/{version}/adam"],
+      "companionByVersion": {
+        "1-0": ["tig/{version}/sdtm"]
+      }
+    }
+  }
+}

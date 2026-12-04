@@ -72,7 +72,8 @@ class RequestBodyXmlProbeTest
 {
 
     /**
-     * Measured 2026-11-20 (red 13; {@code /api/templates/strip} at its landing, 885298a): what each
+     * Measured 2026-11-20 (red 13; {@code /api/templates/strip} at its landing, 885298a; the two
+     * package endpoints at their landing, PLAN-feature-rule-editor-packaging P3): what each
      * endpoint answers an XML body. Every one answers 400: no endpoint restricts {@code consumes},
      * so the registered XML converter ({@link #XML_READERS}) reads the body and refuses it; no
      * entity is resolved.
@@ -86,8 +87,10 @@ class RequestBodyXmlProbeTest
             Map.entry("POST /api/cdt/expectations", 400), Map.entry("POST /api/cdt/parse", 400),
             Map.entry("POST /api/cdt/splice", 400), Map.entry("POST /api/commit", 400),
             Map.entry("POST /api/discard", 400), Map.entry("POST /api/push", 400),
-            Map.entry("POST /api/run", 400), Map.entry("POST /api/session/login", 400),
-            Map.entry("POST /api/templates/strip", 400), Map.entry("PUT /api/files/content", 400)));
+            Map.entry("POST /api/packages/export", 400), Map.entry("POST /api/run", 400),
+            Map.entry("POST /api/session/login", 400), Map.entry("POST /api/templates/strip", 400),
+            Map.entry("PUT /api/files/content", 400),
+            Map.entry("PUT /api/packages/standards", 400)));
 
     /**
      * Measured 2026-11-20 (RV-P00 M1): the message converters that read {@code application/xml}. An

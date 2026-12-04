@@ -683,7 +683,7 @@ public final class Workspace implements AutoCloseable
         for (Map.Entry<String, ChangedFile.Kind> e : kinds.entrySet())
         {
             ChangedFile f = new ChangedFile(e.getKey(), e.getValue());
-            (PathPolicy.isAllowed(e.getKey()) ? allowed : ignored).add(f);
+            (PathPolicy.isTracked(e.getKey()) ? allowed : ignored).add(f);
         }
         return new WorkTreeStatus(allowed, ignored);
     }
@@ -1251,18 +1251,53 @@ public final class Workspace implements AutoCloseable
             throw Errors.badPath(aCheckedPath, "exists but is not a regular file");
         }
         Files.createDirectories(target.getParent());
-        Path tmp = target.resolveSibling(target.getFileName() + ".cumba-editor-tmp");
-        Files.write(tmp, aContent);
-        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE);
+        replace(target, aContent);
         return blobId(aContent);
+    }
+
+
+    /** The temporary sibling {@link #replace} writes before it moves it over the target. */
+    static Path tmpOf(Path aTarget)
+    {
+        return aTarget.resolveSibling(aTarget.getFileName() + ".cumba-editor-tmp");
+    }
+
+
+    /**
+     * Writes {@code aContent} to a temporary sibling and moves it atomically over the target; on a
+     * failure the temporary file is deleted (lane-2 review L1: beside
+     * {@code package-standards.json} it would lie outside every tracked set — never discarded, the
+     * tree never clean again).
+     */
+    static void replace(Path aTarget, byte[] aContent) throws IOException
+    {
+        Path tmp = tmpOf(aTarget);
+        try
+        {
+            Files.write(tmp, aContent);
+            Files.move(tmp, aTarget, StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE);
+        }
+        catch (IOException | RuntimeException e)
+        {
+            try
+            {
+                Files.deleteIfExists(tmp);
+            }
+            catch (IOException suppressed)
+            {
+                e.addSuppressed(suppressed);
+            }
+            throw e;
+        }
     }
 
     // ---- commits -------------------------------------------------------------------------
 
 
     /**
-     * Stages every uncommitted change under the allow-list and commits it, hooks off.
+     * Stages every tracked uncommitted change (the allow-list and {@link PathPolicy#TRACKED_FILES})
+     * and commits it, hooks off.
      *
      * @throws EditorException
      *             409 {@code DEFAULT_BRANCH}, 409 {@code NOTHING_TO_COMMIT}
@@ -1316,12 +1351,12 @@ public final class Workspace implements AutoCloseable
 
 
     /**
-     * Discards the saved, uncommitted changes under the allow-list — exactly the set
-     * {@link #commit} would stage, so discard is commit's inverse (§5.2, the dirty-tree dialog's
-     * <i>Discard</i>). A path HEAD holds is restored from HEAD (index and working tree); a path
-     * HEAD lacks (a new rule or scenario the editor wrote, staged or not) is unstaged and deleted,
-     * and the directories that held only it are removed up to, never including, the allow-list
-     * root.
+     * Discards the saved, uncommitted tracked changes (the allow-list and
+     * {@link PathPolicy#TRACKED_FILES}) — exactly the set {@link #commit} would stage, so discard
+     * is commit's inverse (§5.2, the dirty-tree dialog's <i>Discard</i>). A path HEAD holds is
+     * restored from HEAD (index and working tree); a path HEAD lacks (a new rule or scenario the
+     * editor wrote, staged or not) is unstaged and deleted, and the directories that held only it
+     * are removed up to, never including, the allow-list root.
      *
      * <p>
      * What is never touched: commits, refs and other branches (no reset of HEAD); the
