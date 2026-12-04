@@ -156,7 +156,9 @@ public final class RunService
      * mid-export leaves its scratch tree there (an export copies its families' rules, up to the
      * whole corpus). No run or export of this server is in flight yet, and no worker outlives its
      * parent for long — its own watchdog halts it {@link #WATCHDOG_MARGIN} past its timeout, and
-     * nobody reads its output any more — so every entry is stale.
+     * nobody reads its output any more — so every entry is stale. That holds because one server
+     * instance owns its workspace root (one instance serves one repository, README); a second
+     * instance started on the same root would delete the first's scratch trees in flight.
      */
     static void sweep(Path aRunsRoot) throws IOException
     {
@@ -550,33 +552,44 @@ public final class RunService
     /**
      * Export the view's packaging inputs into a fresh scratch tree — every {@code .yaml} of the
      * selected packages' family directories under {@code rules-src/checks} and
-     * {@code rules-src/docs} (lane-2 review M1: never the whole corpus for one package), the
-     * package standards, the licence and the two id-map registers, as the view serves them (an
-     * editor's working tree with its uncommitted changes, a commit for everyone else) — the only
-     * step that reads the source, so the only one that needs the caller's workspace lock. On
-     * failure nothing is left behind.
+     * {@code rules-src/docs} (lane-2 review M1: never the whole corpus for one package), the files
+     * of the other directories that can reach a selected package (below), the package standards,
+     * the licence and the two id-map registers, as the source serves them. The caller passes an
+     * immutable source (the view's HEAD snapshot with its uncommitted corpus files laid over it,
+     * {@code CorpusAnalysisIndex.Request#source}), so this needs no workspace lock. On failure
+     * nothing is left behind.
      *
      * <p>
-     * A package's members are found by the family of their {@code Core.Id} ({@link RuleFamily#of}),
-     * and no corpus guard holds a rule's directory equal to it: so a file of an unselected
-     * directory whose NAME is of a selected family is copied too (names only are listed there, no
-     * other file is read), and the worker refuses any file filed under another family than its id's
-     * ({@code FAMILY_DIRECTORY}) — a selective copy never silently drops a member. A {@code .yaml}
-     * directly under a tree (in no family directory) is copied always.
+     * A package's members are found by the family of their {@code Core.Id} (a docs sidecar's:
+     * {@code Core}; {@link RuleFamily#of}), and no save-time or corpus guard holds a rule's
+     * directory or file name equal to it (confirmation look on the Q43 lane-2 fold, MEDIUM). So a
+     * file of an unselected directory is copied too when its NAME is of a selected family, when the
+     * view's index knows it under an id of a selected family ({@code someIdFamilies}: the indexed
+     * files' paths → the family of the id each names, {@code ""} when it names none), and when the
+     * index does not know it (a nested file, a second file of one name, a docs file without its
+     * check) rather than guessing; without an index ({@code null}) every family directory is copied
+     * whole. The worker refuses every copied file filed under another family than its id's
+     * ({@code FAMILY_DIRECTORY}) or named otherwise ({@code RULE_FILE_NAME}) — a selective copy
+     * never silently drops a member. A {@code .yaml} directly under a tree (in no family directory)
+     * is copied always.
      * </p>
      *
      * @param aSource
-     *            the view
+     *            the view, immutable
      * @param somePackages
      *            the selection
      * @param anIncludeDraft
      *            the DRAFT-inclusive shape instead of the release shape
+     * @param someIdFamilies
+     *            what the view's index knows of the trees' files, or {@code null} to copy every
+     *            family directory
      * @return the exported job
      * @throws IOException
      *             when the view cannot be read or the scratch written
      */
     public PreparedExport prepareExport(CorpusSource aSource,
-            List<ExportJob.PackageRef> somePackages, boolean anIncludeDraft)
+            List<ExportJob.PackageRef> somePackages, boolean anIncludeDraft,
+            @Nullable Map<String, String> someIdFamilies)
         throws IOException
     {
         Path scratch = Files.createDirectories(runsRoot.resolve(UUID.randomUUID().toString()));
@@ -588,7 +601,7 @@ public final class RunService
             somePackages.forEach(p -> families.add(p.family()));
             for (String tree : EXPORT_TREES)
             {
-                copyFamilies(aSource, tree, input, families);
+                copyFamilies(aSource, tree, input, families, someIdFamilies);
             }
             for (String file : EXPORT_FILES)
             {
@@ -613,11 +626,11 @@ public final class RunService
 
     /**
      * Copies one tree ({@code rules-src/checks} or {@code rules-src/docs}) for a selection: a
-     * selected family's directory whole, of any other directory only the files named into a
-     * selected family, and the {@code .yaml} files directly under the tree.
+     * selected family's directory whole, of any other directory the files {@link #reaches} accepts,
+     * and the {@code .yaml} files directly under the tree.
      */
     private static void copyFamilies(CorpusSource aSource, String aTree, Path aTarget,
-            Set<String> someFamilies)
+            Set<String> someFamilies, @Nullable Map<String, String> someIdFamilies)
         throws IOException
     {
         for (CorpusSource.TreeEntry e : aSource.list(aTree))
@@ -638,16 +651,43 @@ public final class RunService
             }
             else
             {
-                copyTree(aSource, path, aTarget, file -> someFamilies.contains(RuleFamily
-                        .of(file.substring(0, file.length() - CorpusLayout.YAML.length()))));
+                copyTree(aSource, path, aTarget,
+                        file -> reaches(file, someFamilies, someIdFamilies));
             }
         }
     }
 
 
     /**
-     * Copies the {@code .yaml} files of a view's directory that {@code aWanted} accepts by name,
-     * recursively, under {@code aTarget} at their repository-relative paths.
+     * Whether a {@code .yaml} file of an unselected family directory may reach a selected package,
+     * so the export copies it: always without the view's index ({@code someIdFamilies} null); else
+     * when its name is of a selected family, when the index knows it under an id of a selected
+     * family, and when the index does not know it.
+     *
+     * @param aPath
+     *            the file's repository-relative path
+     */
+    static boolean reaches(String aPath, Set<String> someFamilies,
+            @Nullable Map<String, String> someIdFamilies)
+    {
+        if (someIdFamilies == null)
+        {
+            return true;
+        }
+        String name = aPath.substring(aPath.lastIndexOf('/') + 1);
+        if (someFamilies.contains(
+                RuleFamily.of(name.substring(0, name.length() - CorpusLayout.YAML.length()))))
+        {
+            return true;
+        }
+        String idFamily = someIdFamilies.get(aPath);
+        return idFamily == null || someFamilies.contains(idFamily);
+    }
+
+
+    /**
+     * Copies the {@code .yaml} files of a view's directory that {@code aWanted} accepts by
+     * repository-relative path, recursively, under {@code aTarget} at those paths.
      */
     private static void copyTree(CorpusSource aSource, String aDirectory, Path aTarget,
             Predicate<String> aWanted)
@@ -665,7 +705,7 @@ public final class RunService
             {
                 copyTree(aSource, path, aTarget, aWanted);
             }
-            else if (name.endsWith(CorpusLayout.YAML) && aWanted.test(name))
+            else if (name.endsWith(CorpusLayout.YAML) && aWanted.test(path))
             {
                 copyFile(aSource, path, aTarget);
             }
@@ -743,6 +783,16 @@ public final class RunService
      * Takes a worker slot of the ticket's pool for an export, before its input is prepared. The
      * wait for a slot is the pool's queue wait — kind 1, bounded by {@code editor.run.queue-wait},
      * expiring as {@code 503 RUN_BUSY} — and the caller holds no workspace lock while it waits.
+     *
+     * <p>
+     * The reverse holds, by design (confirmation look on the Q43 lane-2 fold, LOW, accepted): the
+     * slot is held while the caller then waits for the workspace lock (kind 1, bounded by
+     * {@code editor.limits.workspace-lock-wait}, expiring as {@code 503 WORKSPACE_BUSY}), then
+     * reads the view's index (seconds when it must be built) and copies the input — each bounded,
+     * and nothing holds the workspace lock while it waits for a slot, so no deadlock; the cost is a
+     * pool slot idle for that while. The order is what makes {@code RUN_BUSY} come before anything
+     * is copied (lane-2 review M1).
+     * </p>
      *
      * @throws EditorException
      *             {@code 503 RUN_BUSY} when the pool and its queue are full, or no slot came free

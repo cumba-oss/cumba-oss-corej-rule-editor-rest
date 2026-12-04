@@ -47,6 +47,8 @@ import net.cumba.corej.editor.run.RunService;
 import net.cumba.corej.editor.session.SessionUser;
 import net.cumba.corej.editor.web.dto.Dtos;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -72,8 +74,9 @@ import tools.jackson.databind.json.JsonMapper;
  * <li>{@code PUT /api/packages/standards} — edit mode, the branch / HEAD / blob stamp of every
  * write (PK-C4);</li>
  * <li>{@code POST /api/packages/export} — every mode, read-only and anonymous included
- * ({@code READ_POSTS}; PK-Q5 (a)), through the run pool in a child worker (PK-C3): the input is
- * exported under the workspace lock, the worker runs without it.</li>
+ * ({@code READ_POSTS}; PK-Q5 (a)), through the run pool in a child worker (PK-C3): the view is read
+ * under the workspace lock (its changed corpus files over the HEAD snapshot), the input is copied
+ * from that and the worker runs without it.</li>
  * </ul>
  */
 @RestController
@@ -81,6 +84,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Tag(name = "packages", description = "Rule packages: list, declare their standards, export")
 public class PackageController
 {
+
+    private static final Logger LOG = LoggerFactory.getLogger(PackageController.class);
 
     /** The response header of a successful export: {@link Dtos.ExportSummary} as compact JSON. */
     public static final String EXPORT_REPORT_HEADER = "X-Export-Report";
@@ -520,8 +525,12 @@ public class PackageController
 
     // ---- the export -------------------------------------------------------------------------
 
-    /** An export prepared under the lock, with the view's coordinates. */
-    private record Prepared(String branch, String head, RunService.PreparedExport export)
+    /**
+     * What an export reads under the lock: the view's coordinates and its index request — the HEAD
+     * snapshot with the uncommitted corpus files' bytes over it, immutable, so the index and the
+     * copy read one and the same tree after the lock is released.
+     */
+    private record ExportView(String branch, String head, CorpusAnalysisIndex.Request request)
     {
     }
 
@@ -575,19 +584,79 @@ public class PackageController
         boolean anonymous = aUser == null;
         String runner = aUser != null ? RunService.userRunner(aUser.id())
                 : RunService.clientRunner(clients.key(aRequest));
-        // the worker slot is taken BEFORE the input is copied (lane-2 review M1): a full pool is
-        // 503 RUN_BUSY with nothing copied, and no workspace lock is held while queued
+        // The worker slot is taken BEFORE the input is copied (lane-2 review M1): a full pool is
+        // 503 RUN_BUSY with nothing copied, and no workspace lock is held while queued. The
+        // reverse is accepted (confirmation look on the lane-2 fold, LOW): the slot is held while
+        // this request waits for the workspace lock (kind 1, bounded by
+        // editor.limits.workspace-lock-wait, then 503 WORKSPACE_BUSY), reads the index and copies
+        // — bounded, no deadlock (nothing waits for a slot holding the lock), a pool slot idle
+        // meanwhile (RunService.reserve)
         try (RunService.Ticket ticket = runs.admit(runner, anonymous);
                 RunService.Slot slot = runs.reserve(ticket))
         {
-            Prepared prepared = access.read(aUser, aRequest, v -> new Prepared(v.branch(), v.head(),
-                    runs.prepareExport(v.source(), selection, aBody.includeDraft())));
-            runs.export(prepared.export(), slot, (report, zip) ->
+            ExportView view = access.read(aUser, aRequest,
+                    v -> new ExportView(v.branch(), v.head(), CorpusAnalysisIndex.prepare(v)));
+            // outside the lock: the index (cached per view; the listing built it) and the copy
+            // read the same immutable tree
+            RunService.PreparedExport prepared = runs.prepareExport(view.request().source(),
+                    selection, aBody.includeDraft(), idFamilies(view.request()));
+            runs.export(prepared, slot, (report, zip) ->
             {
-                answer(report, zip, fileName(prepared.branch(), prepared.head()), aResponse);
+                answer(report, zip, fileName(view.branch(), view.head()), aResponse);
                 return report;
             });
         }
+    }
+
+
+    /**
+     * What the view's index knows of the export's trees (confirmation look on the Q43 lane-2 fold,
+     * MEDIUM): every indexed check and docs file's path → the family of the id it names
+     * ({@code Core.Id}, a sidecar's {@code Core}; {@code ""} when it names none), so the copy picks
+     * the files by their ids as the package assembly does, not by their names; {@code null} when
+     * the index cannot be built — the copy then takes every family directory rather than guess.
+     */
+    private @Nullable Map<String, String> idFamilies(CorpusAnalysisIndex.Request aRequest)
+    {
+        CorpusAnalysisIndex.Index built;
+        try
+        {
+            built = index.of(aRequest);
+        }
+        catch (IOException | RuntimeException e)
+        {
+            LOG.warn("export without the view's index, copying every family directory: {}",
+                    e.toString());
+            return null;
+        }
+        return idFamilies(built);
+    }
+
+
+    /** {@link #idFamilies(CorpusAnalysisIndex.Request)} of a built index. */
+    static Map<String, String> idFamilies(CorpusAnalysisIndex.Index anIndex)
+    {
+        Map<String, String> out = new HashMap<>();
+        for (CorpusAnalysisIndex.RuleSummary rule : anIndex.rules().values())
+        {
+            String id;
+            try
+            {
+                id = rule.check() == null ? null : PackageAssembler.checkKey(rule.check());
+            }
+            catch (IllegalArgumentException e)
+            {
+                id = null;
+            }
+            out.put(rule.path(), id == null ? "" : RuleFamily.of(id));
+            String docsPath = rule.docsPath();
+            if (docsPath != null)
+            {
+                String docsId = rule.docsId();
+                out.put(docsPath, docsId == null ? "" : RuleFamily.of(docsId));
+            }
+        }
+        return out;
     }
 
 
@@ -657,10 +726,12 @@ public class PackageController
                 "attachment; filename=\"" + aFileName + "\"");
         aResponse.setHeader(EXPORT_REPORT_HEADER, HEADER_JSON.writeValueAsString(summary(aReport)));
         // runs with the Ticket held (this runner's next export waits for it), the worker slot
-        // already released: kind 1, bounded — a client that stops reading is ended by the
-        // servlet container's socket write timeout (server.tomcat.connection-timeout, unset here
-        // so Tomcat's 60 s; its NIO connector uses it as the write timeout), which fails the
-        // write with an IOException and closes the Ticket
+        // already released. Each blocked write is bounded by the servlet container's socket write
+        // timeout (server.tomcat.connection-timeout, unset here so Tomcat's 60 s; its NIO
+        // connector uses it as the write timeout): a client that stops reading fails the write
+        // with an IOException, which closes the Ticket. The whole transfer is not bounded — a
+        // client that keeps reading slowly holds, for as long as it reads, only its own Ticket and
+        // the scratch zip; no pool slot and no workspace lock
         try (OutputStream out = aResponse.getOutputStream())
         {
             Files.copy(aZip, out);

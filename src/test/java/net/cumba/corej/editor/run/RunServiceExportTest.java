@@ -13,11 +13,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
+import net.cumba.corej.authoring.RuleFamily;
 import net.cumba.corej.authoring.RuleIdMapPackaging;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.engine.EngineStore;
@@ -108,7 +111,7 @@ class RunServiceExportTest
     {
         RunService runs = service(properties(Duration.ofSeconds(60)));
         RunService.PreparedExport prepared = runs
-                .prepareExport(new MapSource(PackageFixtures.fixture()), all(), false);
+                .prepareExport(new MapSource(PackageFixtures.fixture()), all(), false, null);
         Path input = Path.of(prepared.job().inputRoot());
         assertTrue(Files.isRegularFile(input.resolve(PackageFixtures.STANDARDS)));
         assertTrue(Files.isRegularFile(input.resolve(PackageFixtures.CHECK_0014)));
@@ -166,7 +169,7 @@ class RunServiceExportTest
                 RunService.Slot slot = runs.reserve(ticket))
         {
             RunService.PreparedExport prepared = runs
-                    .prepareExport(new MapSource(PackageFixtures.fixture()), all(), false);
+                    .prepareExport(new MapSource(PackageFixtures.fixture()), all(), false, null);
             Boolean freeInTheSink = runs.export(prepared, slot,
                     (r, z) -> runs.pool(false).takeAll() == 1);
             assertTrue(freeInTheSink, "the slot is released before the sink answers");
@@ -181,8 +184,10 @@ class RunServiceExportTest
     /**
      * Lane-2 review M1 (b): only the selected packages' family directories are copied (the
      * registers, the standards and the licence always) — and a file of an unselected directory
-     * whose NAME is of a selected family travels too, so the worker can refuse it rather than the
-     * copy silently dropping a member.
+     * travels too when its NAME is of a selected family, when the view's index knows it under an id
+     * of a selected family (confirmation look on the lane-2 fold, MEDIUM: an id edited without
+     * moving the file), or when the index does not know it, so the worker can refuse it rather than
+     * the copy silently dropping a member. Without an index every family directory travels.
      */
     @Test
     void onlyTheSelectedFamiliesAreCopied() throws IOException
@@ -193,9 +198,33 @@ class RunServiceExportTest
         files.put(misplaced, "Core:\n  Id: COREJ-SDTM-0950\n");
         String unrelated = "rules-src/checks/DRAFT/DRAFT-0950.yaml";
         files.put(unrelated, "Core:\n  Id: DRAFT-0950\n");
+        String renamedId = "rules-src/checks/DRAFT/DRAFT-0951.yaml";
+        files.put(renamedId, "Core:\n  Id: COREJ-SDTM-0951\n");
+        String renamedDocs = "rules-src/docs/CDISC/CDISC-CG0027.yaml";
+        String unknown = "rules-src/checks/DRAFT/nested/DRAFT-0952.yaml";
+        files.put(unknown, "Core:\n  Id: DRAFT-0952\n");
+        String unreadable = "rules-src/checks/DRAFT/DRAFT-0953.yaml";
+        files.put(unreadable, "Core: [\n");
+        // the index's view: every direct file of a family directory under the family of the id it
+        // names — the renamed ones under COREJ, the unreadable one under none, the nested one
+        // absent
+        Map<String, String> idFamilies = new HashMap<>();
+        for (String path : files.keySet())
+        {
+            String[] parts = path.split("/", -1);
+            if (parts.length == 4 && path.startsWith("rules-src/"))
+            {
+                idFamilies.put(path, RuleFamily.of(parts[3].replace(".yaml", "")));
+            }
+        }
+        idFamilies.put(renamedId, "COREJ");
+        idFamilies.put(renamedDocs, "COREJ");
+        idFamilies.put(unreadable, "");
+        assertFalse(idFamilies.containsKey(unknown));
         List<ExportJob.PackageRef> corej = all().stream().filter(p -> "COREJ".equals(p.family()))
                 .toList();
-        RunService.PreparedExport prepared = runs.prepareExport(new MapSource(files), corej, false);
+        RunService.PreparedExport prepared = runs.prepareExport(new MapSource(files), corej, false,
+                idFamilies);
         try
         {
             Path input = Path.of(prepared.job().inputRoot());
@@ -206,15 +235,47 @@ class RunServiceExportTest
             assertTrue(Files.isRegularFile(input.resolve(RuleIdMapPackaging.REGISTER_FILE)));
             assertFalse(Files.exists(input.resolve("rules-src/checks/CDISC")),
                     "an unselected family is not copied");
-            assertFalse(Files.exists(input.resolve("rules-src/docs/CDISC")),
-                    "an unselected family's docs are not copied");
+            try (Stream<Path> docs = Files.list(input.resolve("rules-src/docs/CDISC")))
+            {
+                assertEquals(List.of(input.resolve(renamedDocs)), docs.toList(),
+                        "of an unselected family's docs only the one naming a selected id");
+            }
             assertTrue(Files.isRegularFile(input.resolve(misplaced)),
                     "a file named into a selected family travels from any directory");
+            assertTrue(Files.isRegularFile(input.resolve(renamedId)),
+                    "a check whose id the index places in a selected family travels");
+            assertTrue(Files.isRegularFile(input.resolve(renamedDocs)),
+                    "a docs sidecar whose id the index places in a selected family travels");
+            assertTrue(Files.isRegularFile(input.resolve(unknown)),
+                    "a file the index does not know travels rather than a guess");
             assertFalse(Files.exists(input.resolve(unrelated)));
+            assertFalse(Files.exists(input.resolve(unreadable)),
+                    "a file the index knows under no id stays (the worker skips it there too)");
+            assertFalse(Files.exists(input.resolve("rules-src/checks/CDISC/CDISC-CG0027.yaml")),
+                    "the renamed sidecar's check stays: the index places it in CDISC");
         }
         finally
         {
             RunService.deleteTree(prepared.scratch());
+        }
+
+        RunService.PreparedExport all = runs.prepareExport(new MapSource(files), corej, false,
+                null);
+        try
+        {
+            Path input = Path.of(all.job().inputRoot());
+            for (String path : files.keySet())
+            {
+                if (path.startsWith("rules-src/checks/") || path.startsWith("rules-src/docs/"))
+                {
+                    assertTrue(Files.isRegularFile(input.resolve(path)),
+                            path + ": without an index every family directory travels");
+                }
+            }
+        }
+        finally
+        {
+            RunService.deleteTree(all.scratch());
         }
     }
 
@@ -264,7 +325,7 @@ class RunServiceExportTest
     private static ExportReport exportWith(RunService aRuns) throws IOException
     {
         RunService.PreparedExport prepared = aRuns
-                .prepareExport(new MapSource(PackageFixtures.fixture()), all(), false);
+                .prepareExport(new MapSource(PackageFixtures.fixture()), all(), false, null);
         try (RunService.Ticket ticket = aRuns.admit(RunService.userRunner(3), false);
                 RunService.Slot slot = aRuns.reserve(ticket))
         {

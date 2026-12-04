@@ -231,6 +231,87 @@ class PackageExportTest extends PackageApiSupport
     }
 
 
+    /** The golden's packages of one family, as the export selects them. */
+    private static String selectionOf(String aFamily)
+    {
+        JsonNode manifest = JSON
+                .readTree(new String(PackageFixtures.tree("expected-full").get("packages.json"),
+                        StandardCharsets.UTF_8));
+        List<String> refs = new ArrayList<>();
+        for (JsonNode p : manifest.path("packages"))
+        {
+            if (aFamily.equals(p.path("family").asString()))
+            {
+                refs.add("{\"family\":\"" + aFamily + "\",\"standard\":\""
+                        + p.path("standard").asString() + "\",\"version\":\""
+                        + p.path("version").asString() + "\"}");
+            }
+        }
+        assertFalse(refs.isEmpty(), "the golden has " + aFamily + " packages");
+        return "{\"packages\":[" + String.join(",", refs) + "],\"includeDraft\":false}";
+    }
+
+
+    /** The problem codes of a {@code 400 PACKAGE_INVALID} export. */
+    private static Set<String> refusedCodes(MvcResult aResult) throws Exception
+    {
+        assertEquals(400, aResult.getResponse().getStatus(),
+                "refused, not a silent " + aResult.getResponse().getStatus() + ": "
+                        + aResult.getResponse().getContentType());
+        JsonNode e = JSON.readTree(aResult.getResponse().getContentAsString());
+        assertEquals("PACKAGE_INVALID", e.path("code").asString(), e.toString());
+        Set<String> codes = new TreeSet<>();
+        e.path("problems").forEach(p -> codes.add(p.path("code").asString()));
+        return codes;
+    }
+
+
+    /**
+     * Confirmation look on the Q43 lane-2 fold (MEDIUM): a package's members follow their
+     * {@code Core.Id}, not their file's name or directory — an author who changes a check's id to
+     * another family's without moving it (no save-time guard) leaves it in an UNSELECTED family's
+     * directory under an unselected name. The export picks the files by the id the view's index
+     * knows, so the worker sees it and refuses it ({@code FAMILY_DIRECTORY},
+     * {@code RULE_FILE_NAME}) — never a 200 without the rule the corpus build would ship.
+     */
+    @Test
+    void aRuleWhoseIdLeftItsFamilysDirectoryIsRefusedNotDropped() throws Exception
+    {
+        String cdisc = PackageFixtures.fixture().get("rules-src/checks/CDISC/CDISC-CG0027.yaml");
+        Session editor = editorOnBranch();
+        save(editor, "rules-src/checks/COREJ/COREJ-SDTM-0950.yaml",
+                cdisc.replace("CDISC-CG0027", "CDISC-CG9950"));
+        Set<String> codes = refusedCodes(export(editor, selectionOf("CDISC")));
+        assertTrue(codes.containsAll(Set.of("FAMILY_DIRECTORY", "RULE_FILE_NAME")),
+                codes.toString());
+    }
+
+
+    /** The same for a docs sidecar: picked by the id it names ({@code Core}), not its name. */
+    @Test
+    void aDocsSidecarWhoseIdLeftItsFamilysDirectoryIsRefusedNotDropped() throws Exception
+    {
+        Session editor = editorOnBranch();
+        save(editor, PackageFixtures.DOCS_0014, PackageFixtures.fixture()
+                .get(PackageFixtures.DOCS_0014).replace("COREJ-SDTM-0014", "CDISC-CG9960"));
+        Set<String> codes = refusedCodes(export(editor, selectionOf("CDISC")));
+        assertTrue(codes.containsAll(Set.of("FAMILY_DIRECTORY", "RULE_FILE_NAME")),
+                codes.toString());
+    }
+
+
+    /** The same, for a check that repeats a selected rule's id from an unselected directory. */
+    @Test
+    void aDuplicateIdInAnotherFamilysDirectoryIsRefusedNotHidden() throws Exception
+    {
+        Session editor = editorOnBranch();
+        save(editor, "rules-src/checks/COREJ/COREJ-SDTM-0951.yaml",
+                PackageFixtures.fixture().get("rules-src/checks/CDISC/CDISC-CG0027.yaml"));
+        Set<String> codes = refusedCodes(export(editor, selectionOf("CDISC")));
+        assertTrue(codes.contains("DUPLICATE_RULE_ID"), codes.toString());
+    }
+
+
     /**
      * Lane-2 review M1 (a): a full pool is {@code 503 RUN_BUSY} BEFORE the view's input is copied —
      * for a signed-in reader and for an anonymous caller. The scratch root's mtime is the witness:

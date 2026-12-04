@@ -156,8 +156,9 @@ class ExportExecutorTest
         files.put("rules-src/checks/COREJ/COREJ-SDTM-0903.yaml",
                 files.get("rules-src/checks/COREJ/COREJ-SDTM-0900.yaml"));
         ExportReport r = export(files, all(), false);
-        assertEquals(Set.of(ExportExecutor.RULE_UNREADABLE, ExportExecutor.DUPLICATE_RULE_ID),
-                codes(r), r.problems().toString());
+        // the duplicate is necessarily named for another id: RULE_FILE_NAME beside it
+        assertEquals(Set.of(ExportExecutor.RULE_UNREADABLE, ExportExecutor.DUPLICATE_RULE_ID,
+                ExportExecutor.RULE_FILE_NAME), codes(r), r.problems().toString());
         assertFalse(lastZipExists());
 
         // the same files under a family no selected package is of: they reach no package
@@ -201,6 +202,39 @@ class ExportExecutorTest
         docs.put("rules-src/docs/CDISC/COREJ-SDTM-0014.yaml",
                 docs.remove(PackageFixtures.DOCS_0014));
         assertEquals(Set.of(ExportExecutor.FAMILY_DIRECTORY), codes(export(docs, all(), false)));
+    }
+
+
+    /**
+     * Confirmation look on the lane-2 fold (MEDIUM): a file named for one rule and naming another
+     * is refused when either id's family or its directory is selected — the server picks an
+     * export's files by their names and their ids, so a mismatch is never trusted; a duplicate id
+     * from another family's directory is a problem whenever the id's family is selected.
+     */
+    @Test
+    void aFileNamedForAnotherIdIsAProblem() throws IOException
+    {
+        String from = "rules-src/checks/COREJ/COREJ-SDTM-0900.yaml";
+        String renamed = "rules-src/checks/COREJ/COREJ-SDTM-0960.yaml";
+        Map<String, String> files = PackageFixtures.fixture();
+        files.put(renamed, files.remove(from));
+        ExportReport r = export(files, all(), false);
+        assertEquals(Set.of(ExportExecutor.RULE_FILE_NAME), codes(r), r.problems().toString());
+        assertEquals(renamed, r.problems().get(0).file());
+        assertEquals("COREJ-SDTM-0900", r.problems().get(0).ruleId());
+        assertFalse(lastZipExists());
+        List<ExportJob.PackageRef> cdisc = all().stream().filter(p -> "CDISC".equals(p.family()))
+                .toList();
+        assertTrue(export(files, cdisc, false).valid(), "COREJ not selected: not reached");
+
+        // a CDISC rule's duplicate filed under COREJ (an id edited without a move): every problem
+        Map<String, String> duplicate = PackageFixtures.fixture();
+        String copy = "rules-src/checks/COREJ/COREJ-SDTM-0961.yaml";
+        duplicate.put(copy, duplicate.get("rules-src/checks/CDISC/CDISC-CG0027.yaml"));
+        ExportReport d = export(duplicate, cdisc, false);
+        assertEquals(Set.of(ExportExecutor.FAMILY_DIRECTORY, ExportExecutor.RULE_FILE_NAME,
+                ExportExecutor.DUPLICATE_RULE_ID), codes(d), d.problems().toString());
+        d.problems().forEach(p -> assertEquals(copy, p.file()));
     }
 
 

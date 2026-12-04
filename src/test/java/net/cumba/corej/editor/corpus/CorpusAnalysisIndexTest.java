@@ -642,8 +642,19 @@ class CorpusAnalysisIndexTest
                 CorpusIndex.of(Map.of()), Map.of());
         CorpusAnalysisIndex.RuleSummary rule = new CorpusAnalysisIndex.RuleSummary("R", "CDISC",
                 "p", null, "Draft", "", List.of(), Set.of("AE"), Set.of(), false,
-                Set.of("--", "--TERM"), Set.of(), false, false, true, "", "", null);
+                Set.of("--", "--TERM"), Set.of(), false, false, true, "", "", null, null);
         assertTrue(CorpusAnalysisIndex.mentionsVariable(idx, rule, "AETERM"));
         assertFalse(CorpusAnalysisIndex.mentionsVariable(idx, rule, "AE"));
+    }
+
+
+    /** The id a docs sidecar names, as the package assembly keys it ({@code Core}). */
+    @Test
+    void theDocsIdIsTheSidecarsCore()
+    {
+        assertEquals("CDISC-X1", CorpusAnalysisIndex.docsId("Core: \"CDISC-X1\"\n"));
+        assertNull(CorpusAnalysisIndex.docsId(null));
+        assertNull(CorpusAnalysisIndex.docsId("Description: x\n"));
+        assertNull(CorpusAnalysisIndex.docsId("Core: [\n"));
     }
 }

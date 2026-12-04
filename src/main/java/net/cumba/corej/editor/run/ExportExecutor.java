@@ -65,6 +65,14 @@ public final class ExportExecutor
      */
     static final String FAMILY_DIRECTORY = "FAMILY_DIRECTORY";
 
+    /**
+     * A check or docs file whose name (without {@code .yaml}) is not the id it names: the server
+     * picks the files of an export by their directory, their name and the id the view's index knows
+     * (confirmation look on the lane-2 fold, MEDIUM), so a file named for one rule and naming
+     * another is refused rather than trusted.
+     */
+    static final String RULE_FILE_NAME = "RULE_FILE_NAME";
+
     /** A packaging input missing or unreadable: the standards map, the licence, the id map. */
     static final String PACKAGING_INPUT = "PACKAGING_INPUT";
 
@@ -300,8 +308,10 @@ public final class ExportExecutor
      * names no id, or a second file naming an id, is a problem when its family directory (the first
      * segment under {@code aDir}) is a selected family — the corpus build fails on it; it is left
      * out otherwise, since it reaches no selected package. A file whose family directory is not its
-     * id's family ({@link RuleFamily#of}) is left out, and a problem ({@link #FAMILY_DIRECTORY})
-     * when either family is selected.
+     * id's family ({@link RuleFamily#of}), or whose name is not its id, is left out, and a problem
+     * ({@link #FAMILY_DIRECTORY}, {@link #RULE_FILE_NAME}) when either family is selected; such a
+     * file still counts for {@link #DUPLICATE_RULE_ID}, which is a problem when its id's family or
+     * its directory is selected.
      */
     static Map<String, JsonNode> readTree(Path aRoot, String aDir, boolean aChecks,
             Set<String> aFamilies, List<ExportReport.Problem> aProblems)
@@ -349,30 +359,48 @@ public final class ExportExecutor
                 continue;
             }
             String family = RuleFamily.of(key);
+            boolean reached = selected || aFamilies.contains(family);
+            boolean misfiled = false;
             if (directory != null && !directory.equals(family))
             {
-                // the server copies only the selected families' directories (and the files of
-                // others NAMED into a selected family): a rule filed under another family than its
-                // id's would leave, or wrongly join, a package unseen — refused when it reaches one
-                if (selected || aFamilies.contains(family))
+                // the server copies the selected families' directories and, of the others, the
+                // files named into a selected family or naming an id of one: a rule filed under
+                // another family than its id's would leave, or wrongly join, a package unseen —
+                // refused when it reaches one
+                misfiled = true;
+                if (reached)
                 {
                     aProblems.add(new ExportReport.Problem(FAMILY_DIRECTORY, key, rel,
                             rel + " is filed under " + directory + " but " + key + " is of family "
                                     + family + ": move it to " + aDir + "/" + family + "/"));
                 }
-                continue;
+            }
+            String stem = p.getFileName().toString();
+            stem = stem.substring(0, stem.length() - ".yaml".length());
+            if (!stem.equals(key))
+            {
+                misfiled = true;
+                if (reached)
+                {
+                    aProblems.add(new ExportReport.Problem(RULE_FILE_NAME, key, rel,
+                            rel + " is named " + stem + " but names " + key + ": rename it to "
+                                    + key + ".yaml"));
+                }
             }
             String first = fileOf.putIfAbsent(key, rel);
             if (first != null)
             {
-                if (selected)
+                if (reached)
                 {
                     aProblems.add(new ExportReport.Problem(DUPLICATE_RULE_ID, key, rel,
                             "both " + first + " and " + rel + " name " + key));
                 }
                 continue;
             }
-            out.put(key, node);
+            if (!misfiled)
+            {
+                out.put(key, node);
+            }
         }
         return out;
     }

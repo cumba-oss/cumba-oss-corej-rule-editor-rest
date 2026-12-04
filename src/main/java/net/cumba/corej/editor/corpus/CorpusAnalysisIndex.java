@@ -33,6 +33,7 @@ import net.cumba.corej.authoring.AssembledRule;
 import net.cumba.corej.authoring.AuthoredRuleAssembler;
 import net.cumba.corej.authoring.AuthoredRuleAssembler.StandardVersion;
 import net.cumba.corej.authoring.CorpusIndex;
+import net.cumba.corej.authoring.PackageAssembler;
 import net.cumba.corej.authoring.RuleInsight;
 import net.cumba.corej.editor.engine.CorpusText;
 import net.cumba.corej.editor.engine.EngineStore;
@@ -113,12 +114,18 @@ public class CorpusAnalysisIndex
     }
 
 
-    /** One rule as the index knows it. */
+    /**
+     * One rule as the index knows it: {@code id} is the check file's name without {@code .yaml},
+     * {@code check} its parsed text ({@code null} when it does not parse), {@code docsId} the id
+     * the docs sidecar names ({@code Core}, as {@link PackageAssembler#docKey} keys it;
+     * {@code null} without a sidecar or when it names none) — the package export picks its files by
+     * the ids (confirmation look on the Q43 lane-2 fold).
+     */
     public record RuleSummary(String id, String family, String path, @Nullable String docsPath,
             String status, String description, List<StandardVersion> standards, Set<String> domains,
             Set<String> classes, boolean allDomains, Set<String> referenced, Set<String> functions,
             boolean hasScenarios, boolean parked, boolean loaded, String checkText, String docsText,
-            @Nullable JsonNode check)
+            @Nullable JsonNode check, @Nullable String docsId)
     {
 
         public RuleSummary
@@ -632,7 +639,27 @@ public class CorpusAnalysisIndex
                 RuleSearch.description(checkText),
                 check == null ? List.of() : AuthoredRuleAssembler.standardsOf(check), domains,
                 classes, all, referenced, functionsOf(check), hasScenarios, assembled.parked(),
-                assembled.rule() != null, checkText, docsText == null ? "" : docsText, check);
+                assembled.rule() != null, checkText, docsText == null ? "" : docsText, check,
+                docsId(docsText));
+    }
+
+
+    /** The id a docs sidecar's text names ({@code Core}), or {@code null}. */
+    static @Nullable String docsId(@Nullable String aDocsText)
+    {
+        JsonNode docs = aDocsText == null ? null : readCheck(aDocsText);
+        if (docs == null)
+        {
+            return null;
+        }
+        try
+        {
+            return PackageAssembler.docKey(docs);
+        }
+        catch (IllegalArgumentException e)
+        {
+            return null;
+        }
     }
 
 
