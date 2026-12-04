@@ -6,12 +6,15 @@ import static net.cumba.corej.editor.web.ApiTestSupport.csrf;
 import static net.cumba.corej.editor.web.ApiTestSupport.json;
 import static net.cumba.corej.editor.web.ApiTestSupport.login;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import java.nio.file.Files;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.cumba.corej.authoring.CorpusLicenseText;
 import net.cumba.corej.authoring.RuleTemplates;
 import net.cumba.corej.editor.HomeStaysCleanExtension;
 import net.cumba.corej.editor.corpus.CorpusLayout;
@@ -51,6 +54,22 @@ class TemplateApiTest
 
     /** A rule the branch has as a check file. */
     private static final String TAKEN = "COREJ-SDTM-0100";
+
+    /** The fixture branch's {@code rules-src/LICENSE}: a licence of no real corpus. */
+    private static final String LICENSE_TEXT = """
+            The rule corpus in this directory is Copyright (C) 2030 Example Holder.
+
+            It is free software under the Example Licence
+            (see the Example Foundation)
+            (SPDX-License-Identifier: MIT).
+            """;
+
+    /** {@link #LICENSE_TEXT} parsed, as the template reads it from the branch. */
+    private static final CorpusLicenseText LICENSE = CorpusLicenseText.parse(LICENSE_TEXT);
+
+    /** The header a new rule's files open with on the fixture branch. */
+    private static final String HEADER = "# Copyright (C) 2030 Example Holder\n"
+            + "# SPDX-License-Identifier: MIT\n";
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry aRegistry)
@@ -103,8 +122,8 @@ class TemplateApiTest
      */
     private Looking onFixtureBranch(boolean aWrite) throws Exception
     {
-        String branch = "templates-" + BRANCHES.incrementAndGet();
-        ApiTestSupport.remote().commitAndPush(branch, Map.of("registers/retired-ids.tsv",
+        return onBranch(aWrite, Map.of(TemplateController.LICENSE, LICENSE_TEXT,
+                "registers/retired-ids.tsv",
                 "id\treason\n" + RETIRED + "\tretired 2026-11\n"
                         + "COREJ-SDTM-0042-A\tnot an id of ours\n",
                 "documentation/notes.md", "The full stop is no part of COREJ-SDTM-0043.\n",
@@ -112,21 +131,37 @@ class TemplateApiTest
                 "documentation/publisher-notes.md",
                 "CG0570 was retired; see SEND-0119 and AD0042-B. PMDA-AD0043 and "
                         + "COREJ-SEND-0044 name no CDISC rule, nor does XCG0045.\n",
-                CorpusLayout.checkPath("COREJ", TAKEN),
-                RuleTemplates.HEADER + "Core:\n  Id: \"" + TAKEN + "\"\n",
+                CorpusLayout.checkPath("COREJ", TAKEN), HEADER + "Core:\n  Id: \"" + TAKEN + "\"\n",
                 CorpusLayout.checkPath("PMDA", "PMDA-AD0007-A"),
-                RuleTemplates.HEADER + "Core:\n  Id: \"PMDA-AD0007-A\"\n",
+                HEADER + "Core:\n  Id: \"PMDA-AD0007-A\"\n",
                 CorpusLayout.docsPath("FDA", "FDA-SD0003"),
-                RuleTemplates.HEADER + "Core: \"FDA-SD0003\"\nCitations:\n",
-                CorpusLayout.scenarioDir("PMDA", "PMDA-AD0002") + "/invalid.cdt", "#!RuleTest\n"),
-                "template fixtures");
+                HEADER + "Core: \"FDA-SD0003\"\nCitations:\n",
+                CorpusLayout.scenarioDir("PMDA", "PMDA-AD0002") + "/invalid.cdt", "#!RuleTest\n"));
+    }
+
+
+    /**
+     * A new branch with {@code aFiles} (over the seed's current HEAD, which may be an earlier
+     * fixture branch); a session of {@code aWrite} on it.
+     */
+    private Looking onBranch(boolean aWrite, Map<String, String> aFiles) throws Exception
+    {
+        String branch = "templates-" + BRANCHES.incrementAndGet();
+        ApiTestSupport.remote().commitAndPush(branch, aFiles, "template fixtures");
+        return lookAt(branch, aWrite);
+    }
+
+
+    /** A session of {@code aWrite} switched to {@code aBranch}. */
+    private Looking lookAt(String aBranch, boolean aWrite) throws Exception
+    {
         MockHttpSession session = login(mvc, account(forge, aWrite, true));
         String csrf = csrf(mvc, session);
         ok(get("/api/branches").param("fetch", "true").session(session));
         JsonNode at = ok(get("/api/status").session(session));
         ok(json(post("/api/branches/switch"), session, csrf,
-                "{\"name\":\"" + branch + "\",\"kind\":\"BRANCH\"," + stamp(at) + "}"));
-        return new Looking(session, csrf, branch);
+                "{\"name\":\"" + aBranch + "\",\"kind\":\"BRANCH\"," + stamp(at) + "}"));
+        return new Looking(session, csrf, aBranch);
     }
 
 
@@ -153,8 +188,14 @@ class TemplateApiTest
         assertEquals("rules-src/docs/COREJ/COREJ-SDTM-0101.yaml", t.path("docsPath").asString());
         assertEquals(CorpusLayout.SCENARIOS + "/corej/COREJ-SDTM-0101",
                 t.path("scenarioDir").asString());
-        assertEquals(RuleTemplates.general("COREJ-SDTM-0101"), t.path("checkText").asString());
-        assertEquals(RuleTemplates.generalDocs("COREJ-SDTM-0101"), t.path("docsText").asString());
+        assertEquals(RuleTemplates.general("COREJ-SDTM-0101", LICENSE),
+                t.path("checkText").asString());
+        assertEquals(RuleTemplates.generalDocs("COREJ-SDTM-0101", LICENSE),
+                t.path("docsText").asString());
+        assertTrue(
+                t.path("checkText").asString().startsWith(HEADER)
+                        && t.path("docsText").asString().startsWith(HEADER),
+                "both files open with the branch's own licence header (PK-C2)");
         assertEquals(0, t.path("warnings").size(), t.toString());
 
         // every publisher shape the corpus holds, and a typed DRAFT id: nothing is minted
@@ -166,6 +207,47 @@ class TemplateApiTest
             JsonNode other = ok(template(editor, id));
             assertTrue(other.path("checkText").asString().contains("  Id: \"" + id + "\"\n"), id);
         }
+    }
+
+
+    /**
+     * A branch without {@code rules-src/LICENSE}, or with one that names no licence: the template
+     * still comes, its files without a header, and a warning says why (PK-C2: the header is the
+     * corpus's input, never a text of the authoring jar).
+     */
+    @Test
+    void aBranchWithoutALicenceGetsHeaderlessFilesAndAWarning() throws Exception
+    {
+        String branch = "templates-" + BRANCHES.incrementAndGet();
+        ApiTestSupport.remote().commitAndPush(branch,
+                Map.of("documentation/none.md", "No licence here.\n"), "template fixtures");
+        // the branch starts from the seed's HEAD, maybe a fixture branch that has the licence
+        if (Files.exists(ApiTestSupport.remote().seedDir().resolve(TemplateController.LICENSE)))
+        {
+            ApiTestSupport.remote().seed().rm().addFilepattern(TemplateController.LICENSE).call();
+            ApiTestSupport.remote().commitAndPush(branch, Map.of(), "no licence");
+        }
+        assertFalse(Files
+                .exists(ApiTestSupport.remote().seedDir().resolve(TemplateController.LICENSE)));
+        Looking bare = lookAt(branch, true);
+        JsonNode t = ok(template(bare, "COREJ-SDTM-0105"));
+        assertEquals(RuleTemplates.general("COREJ-SDTM-0105", null),
+                t.path("checkText").asString());
+        assertEquals(RuleTemplates.generalDocs("COREJ-SDTM-0105", null),
+                t.path("docsText").asString());
+        assertEquals(1, t.path("warnings").size(), t.toString());
+        assertEquals("This branch has no rules-src/LICENSE: the new rule's files carry no licence"
+                + " header.", t.path("warnings").get(0).asString());
+
+        Looking reflowed = onBranch(true,
+                Map.of(TemplateController.LICENSE, "Copyright (C) 2030 Example Holder.\n"));
+        JsonNode r = ok(template(reflowed, "COREJ-SDTM-0106"));
+        assertEquals(RuleTemplates.general("COREJ-SDTM-0106", null),
+                r.path("checkText").asString());
+        assertTrue(
+                r.path("warnings").get(0).asString().startsWith(
+                        "rules-src/LICENSE cannot be read as a licence (LICENSE line 5"),
+                r.toString());
     }
 
 
@@ -296,7 +378,7 @@ class TemplateApiTest
     void theStripAnswersTheAuthoringStrip() throws Exception
     {
         Looking editor = onFixtureBranch(true);
-        String text = RuleTemplates.general("COREJ-SDTM-0104");
+        String text = RuleTemplates.general("COREJ-SDTM-0104", LICENSE);
         JsonNode s = ok(json(post("/api/templates/strip"), editor.session(), editor.csrf(),
                 ApiTestSupport.JSON.writeValueAsString(Map.of("text", text))));
         RuleTemplates.Stripped expected = RuleTemplates.strip(text);

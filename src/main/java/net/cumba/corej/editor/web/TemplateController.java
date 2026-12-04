@@ -4,11 +4,13 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import net.cumba.corej.authoring.CorpusLicenseText;
 import net.cumba.corej.authoring.RuleFamily;
 import net.cumba.corej.authoring.RuleTemplates;
 import net.cumba.corej.authoring.TigLegPackages;
@@ -53,6 +55,12 @@ public class TemplateController
     /** A version the prefill writes: letters and digits, dot- or dash-separated. */
     private static final Pattern VERSION = Pattern.compile("[A-Za-z0-9]+([.-][A-Za-z0-9]+)*");
 
+    /**
+     * The corpus's licence, whose copyright and SPDX lines open a new rule's files (PK-C2: the
+     * corpus's input, as the package export reads it).
+     */
+    static final String LICENSE = CorpusLayout.LICENSE;
+
     private final Access access;
 
     private final NamedIdIndex named;
@@ -66,8 +74,12 @@ public class TemplateController
         named = aNamed;
     }
 
-    /** What a read of the view hands to the index, which is built outside the workspace lock. */
-    private record Looked(CorpusSource headSnapshot, String head, List<String> familyIds)
+    /**
+     * What a read of the view hands to the index, which is built outside the workspace lock, and
+     * the view's licence: parsed, or why there is none.
+     */
+    private record Looked(CorpusSource headSnapshot, String head, List<String> familyIds,
+            @Nullable CorpusLicenseText license, @Nullable String licenseProblem)
     {
     }
 
@@ -75,8 +87,11 @@ public class TemplateController
      * {@code GET /api/templates/rule?id=&openIds=&standard=&version=}: the check and docs texts of
      * a new rule from the general template, their paths and the scenario directory, and the
      * warnings of the id check — a letter code the family does not use, an id that differs from one
-     * of the family's checks only by dashes ({@link RuleTemplates#idWarnings}), and an id named in
-     * a register, the documentation or the test sources, which may be a retired or reserved one.
+     * of the family's checks only by dashes ({@link RuleTemplates#idWarnings}), an id named in a
+     * register, the documentation or the test sources, which may be a retired or reserved one, and
+     * a view whose {@code rules-src/LICENSE} is missing or names no licence. Both files open with
+     * the licence header of the view's own {@code rules-src/LICENSE}
+     * ({@link CorpusLicenseText#ruleFileHeader()}); without one they open with their first key.
      * With the parameters standard= and version= (PLAN-feature-rule-editor-packaging: "new rule in
      * this package"), the template's first {@code Standards} entry names that package
      * ({@link #prefill}).
@@ -157,21 +172,46 @@ public class TemplateController
                             e.name().substring(0, e.name().length() - CorpusLayout.YAML.length()));
                 }
             }
-            return new Looked(v.headSnapshot(), v.head(), familyIds);
+            CorpusLicenseText license = null;
+            String licenseProblem = null;
+            Optional<byte[]> licenseBytes = source.read(LICENSE);
+            if (licenseBytes.isEmpty())
+            {
+                licenseProblem = "This branch has no " + LICENSE;
+            }
+            else
+            {
+                try
+                {
+                    license = CorpusLicenseText
+                            .parse(new String(licenseBytes.get(), StandardCharsets.UTF_8));
+                }
+                catch (IllegalArgumentException e)
+                {
+                    licenseProblem = LICENSE + " cannot be read as a licence (" + e.getMessage()
+                            + ")";
+                }
+            }
+            return new Looked(v.headSnapshot(), v.head(), familyIds, license, licenseProblem);
         });
         List<String> warnings = new ArrayList<>(RuleTemplates.idWarnings(id, looked.familyIds()));
+        if (looked.licenseProblem() != null)
+        {
+            warnings.add(
+                    looked.licenseProblem() + ": the new rule's files carry no licence header.");
+        }
         Optional<NamedIdIndex.Named> elsewhere = named.lookup(looked.headSnapshot(), looked.head(),
                 id);
         elsewhere.ifPresent(n -> warnings.add("This id is named in " + n.files() + " corpus "
                 + (n.files() == 1 ? "file" : "files") + " (first: " + n.first()
                 + "); it may be a retired or reserved id. Check your id registry before using it."));
-        String checkText = RuleTemplates.general(id);
+        String checkText = RuleTemplates.general(id, looked.license());
         if (aStandard != null && aVersion != null)
         {
             checkText = prefill(checkText, aStandard, aVersion);
         }
         return new Dtos.RuleTemplate(family, checkPath, checkText, docsPath,
-                RuleTemplates.generalDocs(id), scenarioDir, warnings);
+                RuleTemplates.generalDocs(id, looked.license()), scenarioDir, warnings);
     }
 
 

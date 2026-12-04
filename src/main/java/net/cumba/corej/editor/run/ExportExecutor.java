@@ -31,6 +31,7 @@ import net.cumba.corej.core.RulePackageLoader;
 import net.cumba.corej.core.RulePackageManifest;
 import net.cumba.corej.core.model.Rule;
 import net.cumba.corej.core.model.RulePackage;
+import net.cumba.corej.editor.corpus.CorpusLayout;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -83,7 +84,7 @@ public final class ExportExecutor
     static final String LOAD_ERROR = "LOAD_ERROR";
 
     /** The licence, corpus-relative. */
-    static final String LICENSE = "rules-src/" + CorpusLicenseText.FILE;
+    static final String LICENSE = CorpusLayout.LICENSE;
 
     static final String CHECKS = "rules-src/checks";
 

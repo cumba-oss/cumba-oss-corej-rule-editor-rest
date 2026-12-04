@@ -468,9 +468,12 @@ class PackageControllerTest extends PackageApiSupport
             assertEquals("BAD_REQUEST", refused(r, 400).path("code").asString(), bad.toString());
         }
         // without the pair the template is the general one, unchanged
-        assertEquals(net.cumba.corej.authoring.RuleTemplates.general("COREJ-SDTM-0952"), ok(
-                get("/api/templates/rule").param("id", "COREJ-SDTM-0952").session(editor.session()))
-                        .path("checkText").asString());
+        assertEquals(
+                net.cumba.corej.authoring.RuleTemplates.general("COREJ-SDTM-0952",
+                        net.cumba.corej.authoring.CorpusLicenseText
+                                .parse(PackageFixtures.fixture().get(TemplateController.LICENSE))),
+                ok(get("/api/templates/rule").param("id", "COREJ-SDTM-0952")
+                        .session(editor.session())).path("checkText").asString());
     }
 
 

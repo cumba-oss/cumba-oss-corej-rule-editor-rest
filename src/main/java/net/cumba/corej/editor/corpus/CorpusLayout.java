@@ -14,6 +14,9 @@ public final class CorpusLayout
 
     public static final String DOCS = "rules-src/docs";
 
+    /** The corpus licence: the package export ships it, a new rule's header is made from it. */
+    public static final String LICENSE = "rules-src/LICENSE";
+
     public static final String SCENARIOS = "src/test/resources/net/cumba/corej/core/ruletestsuites";
 
     public static final String YAML = ".yaml";
