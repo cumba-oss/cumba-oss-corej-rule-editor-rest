@@ -615,8 +615,10 @@ public class PackageController
      * ({@code Core.Id}, a sidecar's {@code Core}; {@code ""} when it names none), so the copy picks
      * the files by their ids as the package assembly does, not by their names; {@code null} when
      * the index cannot be built — the copy then takes every family directory rather than guess.
+     * Package-private for the test that a working index keeps an unrelated family out of the copy.
      */
-    private @Nullable Map<String, String> idFamilies(CorpusAnalysisIndex.Request aRequest)
+    @Nullable
+    Map<String, String> idFamilies(CorpusAnalysisIndex.Request aRequest)
     {
         CorpusAnalysisIndex.Index built;
         try

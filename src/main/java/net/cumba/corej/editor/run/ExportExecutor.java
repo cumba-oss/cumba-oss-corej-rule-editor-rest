@@ -305,13 +305,16 @@ public final class ExportExecutor
     /**
      * Every {@code .yaml} under {@code aDir} of the tree, keyed as the corpus generator keys it
      * ({@code Core.Id} for a check, {@code Core} for a docs sidecar). A file that does not parse or
-     * names no id, or a second file naming an id, is a problem when its family directory (the first
-     * segment under {@code aDir}) is a selected family — the corpus build fails on it; it is left
-     * out otherwise, since it reaches no selected package. A file whose family directory is not its
-     * id's family ({@link RuleFamily#of}), or whose name is not its id, is left out, and a problem
+     * names no id is a problem when its family directory (the first segment under {@code aDir}) is
+     * a selected family — the corpus build fails on it too; it is left out otherwise, since it
+     * reaches no selected package. A file whose family directory is not its id's family
+     * ({@link RuleFamily#of}), or whose name is not its id, is left out, and a problem
      * ({@link #FAMILY_DIRECTORY}, {@link #RULE_FILE_NAME}) when either family is selected; such a
      * file still counts for {@link #DUPLICATE_RULE_ID}, which is a problem when its id's family or
-     * its directory is selected.
+     * its directory is selected. These three are the editor's export conventions, stricter than the
+     * corpus build: that keys every file by its id alone, with no file-name, directory or duplicate
+     * guard (a second file naming an id silently replaces the first). The real corpus meets them —
+     * every file's stem is its id, its directory its family, no id twice.
      */
     static Map<String, JsonNode> readTree(Path aRoot, String aDir, boolean aChecks,
             Set<String> aFamilies, List<ExportReport.Problem> aProblems)

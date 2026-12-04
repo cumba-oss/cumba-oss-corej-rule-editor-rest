@@ -20,15 +20,21 @@ import java.util.Set;
 import java.util.TreeSet;
 import net.cumba.corej.authoring.AuthoredRuleAssembler;
 import net.cumba.corej.authoring.AuthoredRuleAssembler.StandardVersion;
+import net.cumba.corej.editor.corpus.CorpusAnalysisIndex;
+import net.cumba.corej.editor.corpus.CorpusLayout;
 import net.cumba.corej.editor.error.EditorException;
 import net.cumba.corej.editor.git.AnonymousClone;
+import net.cumba.corej.editor.run.ExportJob;
 import net.cumba.corej.editor.run.ExportReport;
+import net.cumba.corej.editor.run.RunService;
+import net.cumba.corej.editor.testing.MapSource;
 import net.cumba.corej.editor.testing.PackageFixtures;
 import net.cumba.corej.editor.web.dto.Dtos;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.util.FileSystemUtils;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -43,6 +49,15 @@ class PackageControllerTest extends PackageApiSupport
 
     @Autowired
     private AnonymousClone anonymous;
+
+    @Autowired
+    private CorpusAnalysisIndex index;
+
+    @Autowired
+    private PackageController controller;
+
+    @Autowired
+    private RunService runs;
 
     private static final String ADAMIG_FULL = "{\"1-0\":[\"sdtmig/3-1-2\"],\"1-1\":[\"sdtmig/3-2\"],"
             + "\"1-2\":[\"sdtmig/3-3\"],\"1-3\":[\"sdtmig/3-4\"]}";
@@ -456,5 +471,70 @@ class PackageControllerTest extends PackageApiSupport
         assertEquals(net.cumba.corej.authoring.RuleTemplates.general("COREJ-SDTM-0952"), ok(
                 get("/api/templates/rule").param("id", "COREJ-SDTM-0952").session(editor.session()))
                         .path("checkText").asString());
+    }
+
+
+    /**
+     * Q43 review lane 3 (LOW2): {@link PackageController#idFamilies(CorpusAnalysisIndex.Index)} on
+     * a built index — a file maps to the family of the id it names, not of its name: a check whose
+     * id moved to another family, a docs sidecar by its {@code Core}, and {@code ""} for a file
+     * that does not parse.
+     */
+    @Test
+    void idFamiliesMapEachFileToTheFamilyOfTheIdItNames() throws Exception
+    {
+        String moved = CorpusLayout.checkPath("COREJ", "COREJ-SDTM-0950");
+        String movedDocs = CorpusLayout.docsPath("COREJ", "COREJ-SDTM-0951");
+        String broken = CorpusLayout.checkPath("FDA", "FDA-SD9999");
+        String cdisc = PackageFixtures.fixture().get("rules-src/checks/CDISC/CDISC-CG0027.yaml");
+        MapSource source = new MapSource(PackageFixtures.fixture())
+                .put(moved, cdisc.replace("CDISC-CG0027", "CDISC-CG9950"))
+                .put(CorpusLayout.checkPath("COREJ", "COREJ-SDTM-0951"),
+                        cdisc.replace("CDISC-CG0027", "COREJ-SDTM-0951"))
+                .put(movedDocs,
+                        PackageFixtures.fixture().get(PackageFixtures.DOCS_0014)
+                                .replace("COREJ-SDTM-0014", "CDISC-CG9960"))
+                .put(broken, "Core: [\n");
+        Map<String, String> families = PackageController.idFamilies(index
+                .of(new Access.View(source, source, "main", "q43-id-families", false, Map::of)));
+        assertEquals("CDISC", families.get(moved), "a check whose id left its family");
+        assertEquals("CDISC", families.get(movedDocs), "a docs sidecar by its Core");
+        assertEquals("", families.get(broken), "a file that does not parse");
+        assertEquals("COREJ", families.get(PackageFixtures.CHECK_0014));
+        assertEquals("COREJ", families.get(PackageFixtures.DOCS_0014));
+        assertEquals("CDISC", families.get("rules-src/checks/CDISC/CDISC-CG0027.yaml"));
+    }
+
+
+    /**
+     * Q43 review lane 3 (LOW2): with a working index the export's input holds a selected family's
+     * files and NOT a file of an unrelated family — the null-index fallback (every family directory
+     * copied) would pass the end-to-end export tests, so this pins the selective copy through the
+     * controller's own {@code idFamilies} of the view.
+     */
+    @Test
+    void withAWorkingIndexAnUnrelatedFamilysFileIsNotCopiedForTheExport() throws Exception
+    {
+        MapSource source = new MapSource(PackageFixtures.fixture());
+        CorpusAnalysisIndex.Request request = CorpusAnalysisIndex
+                .prepare(new Access.View(source, source, "main", "q43-copy", false, Map::of));
+        RunService.PreparedExport prepared = runs.prepareExport(request.source(),
+                List.of(new ExportJob.PackageRef("CDISC", "SDTMIG", "3.4")), false,
+                controller.idFamilies(request));
+        try
+        {
+            Path input = Path.of(prepared.job().inputRoot());
+            assertTrue(
+                    Files.isRegularFile(input.resolve("rules-src/checks/CDISC/CDISC-CG0027.yaml")),
+                    "a selected family's check is copied");
+            assertFalse(Files.exists(input.resolve(PackageFixtures.CHECK_0014)),
+                    "an unrelated family's check is copied: the index-less fallback");
+            assertFalse(Files.exists(input.resolve(PackageFixtures.DOCS_0014)),
+                    "an unrelated family's docs sidecar is copied: the index-less fallback");
+        }
+        finally
+        {
+            FileSystemUtils.deleteRecursively(prepared.scratch());
+        }
     }
 }
