@@ -84,6 +84,25 @@ class DeploymentDefaultsTest
 
     @Test
     @SuppressWarnings("unchecked")
+    void theComposeFilePassesAnonymousReadOffByDefault() throws IOException
+    {
+        // anonymous read is an opt-in (RE-Q12): the compose file passes EDITOR_ANONYMOUS_ENABLED
+        // from .env with application.yaml's default, which is off
+        Map<String, Object> compose = new Yaml().load(read("docker-compose.yml"));
+        Map<String, Object> services = (Map<String, Object>) compose.get("services");
+        Map<String, Object> rest = (Map<String, Object>) services.get("rule-editor-rest");
+        Map<String, Object> env = (Map<String, Object>) rest.get("environment");
+        assertEquals("${EDITOR_ANONYMOUS_ENABLED:-false}", env.get("EDITOR_ANONYMOUS_ENABLED"));
+        Map<String, Object> application = new Yaml()
+                .load(read("src/main/resources/application.yaml"));
+        Map<String, Object> editor = (Map<String, Object>) application.get("editor");
+        Map<String, Object> anonymous = (Map<String, Object>) editor.get("anonymous");
+        assertEquals(false, anonymous.get("enabled"), "application.yaml's default");
+    }
+
+
+    @Test
+    @SuppressWarnings("unchecked")
     void theComposeFileTrustsOnlyItsPinnedNetwork() throws IOException
     {
         // review: the default trusted every private range, so a client inside one could forge
