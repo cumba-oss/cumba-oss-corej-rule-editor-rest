@@ -24,11 +24,19 @@ import java.util.function.Function;
 public final class FakeForgeServer implements AutoCloseable
 {
 
-    /** One answer. */
-    public record Reply(int status, String body)
+    /** One answer, with the {@code Content-Type} it is served as. */
+    public record Reply(int status, String body, String contentType)
     {
+
+        /** An answer served as {@code application/json}. */
+        public Reply(int aStatus, String aBody)
+        {
+            this(aStatus, aBody, "application/json");
+        }
     }
 
+    /** The media type a git smart-HTTP server serves the upload-pack advertisement as. */
+    public static final String UPLOAD_PACK_ADVERTISEMENT = "application/x-git-upload-pack-advertisement";
 
     /** One recorded request. */
     public record Seen(String method, String path, Map<String, List<String>> headers)
@@ -91,6 +99,14 @@ public final class FakeForgeServer implements AutoCloseable
     }
 
 
+    /** Routes an exact path (query string included) to a constant reply of a content type. */
+    public FakeForgeServer on(String aPathAndQuery, int aStatus, String aBody, String aContentType)
+    {
+        routes.put(aPathAndQuery, x -> new Reply(aStatus, aBody, aContentType));
+        return this;
+    }
+
+
     /** Routes an exact path to a function of the exchange (to inspect headers). */
     public FakeForgeServer on(String aPathAndQuery, Function<HttpExchange, Reply> aReply)
     {
@@ -121,7 +137,7 @@ public final class FakeForgeServer implements AutoCloseable
         Reply reply = route == null ? new Reply(404, "{\"message\":\"not found\"}")
                 : route.apply(aExchange);
         byte[] body = reply.body().getBytes(StandardCharsets.UTF_8);
-        aExchange.getResponseHeaders().add("Content-Type", "application/json");
+        aExchange.getResponseHeaders().add("Content-Type", reply.contentType());
         aExchange.sendResponseHeaders(reply.status(), body.length);
         try (OutputStream out = aExchange.getResponseBody())
         {

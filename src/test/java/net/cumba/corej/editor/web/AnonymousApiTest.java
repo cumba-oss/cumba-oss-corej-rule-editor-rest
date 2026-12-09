@@ -58,6 +58,8 @@ class AnonymousApiTest
         aRegistry.add("editor.anonymous.enabled", () -> "true");
         aRegistry.add("editor.anonymous.searches-per-minute", () -> "4");
         aRegistry.add("editor.anonymous.max-search-results", () -> "1");
+        // a real eviction for the status contract test: a user's third session ends their oldest
+        aRegistry.add("editor.limits.max-sessions-per-user", () -> "2");
     }
 
     @Autowired
@@ -185,6 +187,32 @@ class AnonymousApiTest
                 .andExpect(jsonPath("$.anonymous").value(true));
         // GET /api/session stays session-only
         mvc.perform(get("/api/session")).andExpect(status().isUnauthorized());
+    }
+
+
+    @Test
+    void anEvictedCookieReadsTheAnonymousStatusAndLearnsTheEvictionFromTheSession() throws Exception
+    {
+        // review RV-ANR-CR M1: while the mode is on, a read endpoint answers an ended session's
+        // cookie with the anonymous view and leaves the tombstone for GET /api/session
+        forge.setAnonymousVisibility(ForgeClient.Visibility.PUBLIC);
+        anonymous.refresh();
+        ApiTestSupport.Account author = ApiTestSupport.account(forge, false, false);
+        MockHttpSession oldest = ApiTestSupport.login(mvc, author);
+        String oldestId = oldest.getId();
+        ApiTestSupport.login(mvc, author);
+        ApiTestSupport.login(mvc, author); // the per-user cap of 2: the oldest is ended
+        assertTrue(oldest.isInvalid(), "the session limit ended the oldest session");
+
+        mvc.perform(get("/api/status").with(staleCookie(oldestId))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.anonymous").value(true));
+        MvcResult told = mvc.perform(get("/api/session").with(staleCookie(oldestId)))
+                .andExpect(status().isUnauthorized()).andReturn();
+        assertEquals("SESSION_EVICTED", body(told).path("code").asString(),
+                "the anonymous status read did not consume the tombstone");
+        assertEquals("USER_LIMIT", body(told).path("reason").asString());
+        assertEquals("UNAUTHENTICATED",
+                code(mvc.perform(get("/api/session").with(staleCookie(oldestId)))), "told once");
     }
 
 

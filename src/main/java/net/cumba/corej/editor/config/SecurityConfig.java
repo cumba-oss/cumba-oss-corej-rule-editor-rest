@@ -246,11 +246,12 @@ public class SecurityConfig
      * The authentication entry point's answer: {@code 401 SESSION_EVICTED} once when the request's
      * session id is the tombstone of a session the session limits ended (SLM-C4) — the tombstone is
      * taken, so the next call answers {@code UNAUTHENTICATED} — else {@code 401 ANONYMOUS_READ_OFF}
-     * for a read endpoint ({@link #READ_REQUESTS}) while the anonymous mode is configured but
-     * serves nothing right now (ANR-C8), else {@code 401 UNAUTHENTICATED} — also for a read while
-     * the mode is not configured, and for every session-only endpoint. Only a request that needs a
-     * session reaches it: the {@code permitAll} paths and an anonymous read never do, so a stale
-     * cookie never blocks the re-login (RV-Q42-Q43 M1).
+     * for a read endpoint ({@link #READ_REQUESTS}) while the anonymous mode is configured — such a
+     * read reaches the entry point only because the mode served nothing when it was authorised, so
+     * the answer does not ask again (ANR-C8) — else {@code 401 UNAUTHENTICATED} — also for a read
+     * while the mode is not configured, and for every session-only endpoint. Only a request that
+     * needs a session reaches it: the {@code permitAll} paths and an anonymous read never do, so a
+     * stale cookie never blocks the re-login (RV-Q42-Q43 M1).
      */
     static void unauthenticated(HttpServletRequest aRequest, HttpServletResponse aResponse,
             EvictedSessions aEvicted, AnonymousClone aAnonymous)
@@ -262,9 +263,11 @@ public class SecurityConfig
         {
             evicted(aResponse, eviction.get());
         }
-        else if (READ_REQUESTS.matches(aRequest) && aAnonymous.configured()
-                && !aAnonymous.available())
+        else if (READ_REQUESTS.matches(aRequest) && aAnonymous.configured())
         {
+            // an anonymous read reaches the entry point only because the readers' check denied it
+            // (the mode served nothing then); asking available() again would only race a
+            // concurrent re-enable into a misleading UNAUTHENTICATED (review RV-ANR-CR L1)
             EditorException off = Errors.anonymousReadOff();
             problem(aResponse, off.status(), off.code(), String.valueOf(off.getMessage()));
         }

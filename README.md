@@ -335,7 +335,9 @@ an anonymous run or export runs on the anonymous pool), else `401 ANONYMOUS_READ
 configured but serves nothing right now (the repository is not public, or no snapshot could be fetched yet), else
 `401 UNAUTHENTICATED` — decided by the security chain before the body is read, by one method-aware matcher (a read
 path under another method, and every session-only endpoint, answers `UNAUTHENTICATED` whatever the mode does). Every `401` of an endpoint that needs a session is `401 SESSION_EVICTED{mode,
-reason}` once after the session limits ended that session (§"Session and CSRF"). Every problem carries a `code`, Spring MVC's own included (`BAD_REQUEST`
+reason}` once after the session limits ended that session (§"Session and CSRF"). While anonymous read is on, the read
+endpoints (`GET /api/status` included) answer an ended session's cookie with the anonymous view, so a client reads the
+eviction from `GET /api/session`. Every problem carries a `code`, Spring MVC's own included (`BAD_REQUEST`
 for an unreadable body or a mistyped parameter, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, …; `INTERNAL`
 and `IO_FAILED` with a generic text — the log has the details); `GET /api/engine/schema` answers
 `422 SCHEMA_INVALID` when the branch's schema file is not JSON. Content is UTF-8 text; `blob`

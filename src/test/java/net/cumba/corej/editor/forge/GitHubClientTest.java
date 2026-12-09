@@ -125,9 +125,13 @@ class GitHubClientTest
         RepositoryCoordinates repo = RepositoryCoordinates
                 .parse(server.baseUrl() + "/acme/rules.git", true, false);
         String path = "/acme/rules.git/info/refs?service=git-upload-pack";
-        server.on(path, 200, "001e# service=git-upload-pack\n0000");
+        server.on(path, 200, "001e# service=git-upload-pack\n0000",
+                FakeForgeServer.UPLOAD_PACK_ADVERTISEMENT);
         assertEquals(ForgeClient.Visibility.PUBLIC, client.anonymousVisibility(repo));
         assertEquals("", server.seen().get(0).header("Authorization"), "no credentials");
+        server.on(path, 200, "<html>sign in</html>", "text/html");
+        assertEquals(ForgeClient.Visibility.UNKNOWN, client.anonymousVisibility(repo),
+                "a 200 that is not the advertisement (an SSO page) is no verdict");
         server.on(path, 401, "");
         assertEquals(ForgeClient.Visibility.NOT_PUBLIC, client.anonymousVisibility(repo));
         server.on(path, 301, "");

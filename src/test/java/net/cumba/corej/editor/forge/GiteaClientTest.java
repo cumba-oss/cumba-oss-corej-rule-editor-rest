@@ -145,7 +145,8 @@ class GiteaClientTest
         // Only 401 / 403 / 404 refuse a token (measured 2026-11-19: Gitea answers a bad token 401
         // and an invisible repository 404); anything else says nothing about it.
         String path = "/acme/rules.git/info/refs?service=git-upload-pack";
-        server.on(path, 200, "001e# service=git-upload-pack\n0000");
+        server.on(path, 200, "001e# service=git-upload-pack\n0000",
+                FakeForgeServer.UPLOAD_PACK_ADVERTISEMENT);
         assertEquals(ForgeClient.Probe.ALLOWED, client.canUploadPack(CREDS, repo));
         assertEquals(CREDS.basicAuthorization(), server.seen().get(0).header("Authorization"),
                 "the session's own token");
@@ -182,7 +183,8 @@ class GiteaClientTest
     void anonymousProbeIsPublicOnlyFor200WithoutAuth()
     {
         String path = "/acme/rules.git/info/refs?service=git-upload-pack";
-        server.on(path, 200, "001e# service=git-upload-pack\n0000");
+        server.on(path, 200, "001e# service=git-upload-pack\n0000",
+                FakeForgeServer.UPLOAD_PACK_ADVERTISEMENT);
         assertEquals(ForgeClient.Visibility.PUBLIC, client.anonymousVisibility(repo));
         assertEquals("", server.seen().get(0).header("Authorization"));
     }
@@ -211,10 +213,49 @@ class GiteaClientTest
             assertEquals(ForgeClient.Visibility.UNKNOWN, client.anonymousVisibility(repo),
                     "HTTP " + noAnswer + " is no verdict on the repository");
         }
-        assertEquals(ForgeClient.Visibility.NOT_PUBLIC, HttpForgeClient.visibility(300));
-        assertEquals(ForgeClient.Visibility.NOT_PUBLIC, HttpForgeClient.visibility(399));
-        assertEquals(ForgeClient.Visibility.UNKNOWN, HttpForgeClient.visibility(299));
-        assertEquals(ForgeClient.Visibility.UNKNOWN, HttpForgeClient.visibility(400));
+        assertEquals(ForgeClient.Visibility.NOT_PUBLIC, HttpForgeClient.visibility(300, ""));
+        assertEquals(ForgeClient.Visibility.NOT_PUBLIC, HttpForgeClient.visibility(399, ""));
+        assertEquals(ForgeClient.Visibility.UNKNOWN, HttpForgeClient.visibility(299, ""));
+        assertEquals(ForgeClient.Visibility.UNKNOWN, HttpForgeClient.visibility(400, ""));
+    }
+
+
+    @Test
+    void anonymousProbeIsPublicOnlyForTheAdvertisementContentType()
+    {
+        // review RV-ANR-CR L2: an SSO or captive-portal page answers 200 too - no verdict
+        String path = "/acme/rules.git/info/refs?service=git-upload-pack";
+        server.on(path, 200, "<html>sign in</html>", "text/html; charset=utf-8");
+        assertEquals(ForgeClient.Visibility.UNKNOWN, client.anonymousVisibility(repo));
+        server.on(path, 200, "001e# service=git-upload-pack\n0000",
+                "Application/X-Git-Upload-Pack-Advertisement ; charset=utf-8");
+        assertEquals(ForgeClient.Visibility.PUBLIC, client.anonymousVisibility(repo),
+                "media type compared case-insensitively, parameters ignored");
+        assertEquals(ForgeClient.Visibility.UNKNOWN, HttpForgeClient.visibility(200, ""));
+        assertEquals(ForgeClient.Visibility.UNKNOWN,
+                HttpForgeClient.visibility(200, "application/x-git-upload-pack-advertisementx"));
+        assertEquals(ForgeClient.Visibility.PUBLIC,
+                HttpForgeClient.visibility(200, FakeForgeServer.UPLOAD_PACK_ADVERTISEMENT));
+    }
+
+
+    @Test
+    void aLoggedRedirectLocationCarriesNoCredentialOrQuery()
+    {
+        String path = "/acme/rules.git/info/refs?service=git-upload-pack";
+        server.on(path, x ->
+        {
+            x.getResponseHeaders().add("Location",
+                    "https://u:secret@sso.example.test/login?token=abc#f");
+            return new FakeForgeServer.Reply(302, "");
+        });
+        assertEquals(ForgeClient.Visibility.NOT_PUBLIC, client.anonymousVisibility(repo));
+        assertEquals(ForgeClient.Probe.UNAVAILABLE, client.canUploadPack(CREDS, repo),
+                "a redirect says nothing about the token");
+        assertEquals("https://sso.example.test/login",
+                HttpForgeClient.safeUrl("https://u:secret@sso.example.test/login?token=abc#f"));
+        assertEquals("/moved/rules.git", HttpForgeClient.safeUrl("/moved/rules.git?x=1"));
+        assertEquals("(unparseable)", HttpForgeClient.safeUrl("http://bad host/ x"));
     }
 
 
@@ -272,7 +313,7 @@ class GiteaClientTest
         RepositoryCoordinates slashed = RepositoryCoordinates
                 .parse(server.baseUrl() + "/acme/rules.git/", true, false);
         server.on("/acme/rules.git/info/refs?service=git-upload-pack", 200,
-                "001e# service=git-upload-pack\n0000");
+                "001e# service=git-upload-pack\n0000", FakeForgeServer.UPLOAD_PACK_ADVERTISEMENT);
         assertEquals(ForgeClient.Visibility.PUBLIC, client.anonymousVisibility(slashed));
         assertEquals("/acme/rules.git/info/refs?service=git-upload-pack",
                 server.seen().get(0).path());

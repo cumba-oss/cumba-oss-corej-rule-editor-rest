@@ -43,7 +43,12 @@ public interface ForgeClient
         ALLOWED,
         /** 401, 403 or 404: the token cannot fetch it (any more). */
         REFUSED,
-        /** 5xx, 429, any other status, a timeout or an I/O failure: no answer either way. */
+        /**
+         * 5xx, 429, a redirect (3xx), any other status, a timeout or an I/O failure: no answer
+         * either way. A redirect says nothing about the token: the session keeps what its last
+         * ALLOWED probe covered, then 502 {@code FORGE_UNAVAILABLE}. The redirect's
+         * {@code Location} is logged at INFO.
+         */
         UNAVAILABLE
     }
 
@@ -67,7 +72,9 @@ public interface ForgeClient
     enum Visibility
     {
         /**
-         * 200: the forge served the advertisement without credentials — the repository is public.
+         * 200 with the {@code Content-Type} {@code application/x-git-upload-pack-advertisement}
+         * (case and parameters ignored): the forge served the advertisement without credentials —
+         * the repository is public.
          */
         PUBLIC,
         /**
@@ -76,7 +83,10 @@ public interface ForgeClient
          * followed).
          */
         NOT_PUBLIC,
-        /** 5xx, 429, any other status, a timeout or an I/O failure: no answer either way. */
+        /**
+         * A 200 of any other content type (an SSO or captive-portal page), 5xx, 429, any other
+         * status, a timeout or an I/O failure: no answer either way.
+         */
         UNKNOWN
     }
 
@@ -84,7 +94,8 @@ public interface ForgeClient
      * The anonymous-visibility probe for the optional anonymous read mode (§5.1.6):
      * {@code GET <clone-url>/info/refs?service=git-upload-pack} with no credentials. A probe reads
      * the ref advertisement only; it never fetches. Never throws: an unreachable forge is
-     * {@link Visibility#UNKNOWN}.
+     * {@link Visibility#UNKNOWN}. Every answer but {@link Visibility#PUBLIC} is logged at INFO with
+     * the HTTP status and, for a redirect, its {@code Location}.
      */
     Visibility anonymousVisibility(RepositoryCoordinates aRepository);
 
