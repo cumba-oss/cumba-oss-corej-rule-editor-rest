@@ -1002,7 +1002,8 @@ public class Access
     /**
      * A read: the working tree of an editor who has a workspace, a session's view of the shared
      * store (a read-only user's branch or tag, an editor's tag, an editor's branch before their
-     * first write), else the anonymous snapshot, else 401.
+     * first write), else the anonymous snapshot, else 401: {@code ANONYMOUS_READ_OFF} while the
+     * anonymous mode is configured but serves nothing right now, else {@code UNAUTHENTICATED}.
      *
      * <p>
      * A view is resolved ONCE per request — the store's state, the ref's commit in it, the commit's
@@ -1020,7 +1021,7 @@ public class Access
         if (aUser == null)
         {
             AnonymousClone.Snapshot snapshot = anonymous.snapshot()
-                    .orElseThrow(Access::noAnonymousRead);
+                    .orElseThrow(this::noAnonymousRead);
             return aRead.apply(new View(snapshot.source(), snapshot.source(), snapshot.branch(),
                     snapshot.commit().name(), true, Map::of));
         }
@@ -1047,9 +1048,9 @@ public class Access
 
     /**
      * The gate of an endpoint that needs no corpus (the scenario grid's text operations): a
-     * session, or an instance that serves anonymous reads — else 401, as {@link #read} answers. The
-     * security chain applies the same rule before the body is read (security review M2); this is
-     * the endpoint's own statement of it.
+     * session, or an instance that serves anonymous reads — else 401 ({@code ANONYMOUS_READ_OFF} or
+     * {@code UNAUTHENTICATED}), as {@link #read} answers. The security chain applies the same rule
+     * before the body is read (security review M2); this is the endpoint's own statement of it.
      */
     public void requireReader(@Nullable SessionUser aUser)
     {
@@ -1060,9 +1061,15 @@ public class Access
     }
 
 
-    private static EditorException noAnonymousRead()
+    /**
+     * The refusal of a read without a session and without a snapshot: {@code ANONYMOUS_READ_OFF}
+     * while the mode is configured but serves nothing right now, {@code UNAUTHENTICATED} when it is
+     * not configured — the codes the security chain answers for the same state (ANR-C8).
+     */
+    private EditorException noAnonymousRead()
     {
-        return Errors
-                .unauthenticated("log in first (this instance serves no anonymous read access)");
+        return anonymous.configured() ? Errors.anonymousReadOff()
+                : Errors.unauthenticated(
+                        "log in first (this instance serves no anonymous read access)");
     }
 }

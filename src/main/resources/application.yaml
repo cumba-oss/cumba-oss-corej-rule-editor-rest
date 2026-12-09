@@ -114,7 +114,9 @@ editor:
     # it is (many users cannot multiply fetches).
     min-fetch-interval: PT30S
     # How often the store is refreshed on a schedule — ONLY while the repository is served
-    # anonymously (below); a private repository is fetched by its users' own tokens alone.
+    # anonymously (below); while anonymous read is configured but the repository is not public,
+    # the schedule only probes its visibility, so a private repository is fetched by its users'
+    # own tokens alone.
     # editor.anonymous.refresh-interval is the deprecated name of this setting: it is honoured
     # for one more release unless this key is set.
     refresh-interval: ${editor.anonymous.refresh-interval:PT10M}
@@ -130,7 +132,9 @@ editor:
   anonymous:
     # Opt-in for a PUBLIC repository only (RE-Q12, §5.1.6): the default branch is served
     # read-only to unauthenticated users, out of the shared store. Every refresh re-probes
-    # anonymous visibility and switches this off when the probe fails.
+    # anonymous visibility: not public (401/403/404/3xx) switches the mode off until a later
+    # refresh finds the repository public again; no answer (429, 5xx, unreachable) keeps it on,
+    # serving the last snapshot, and logs how long the probe has gone unanswered.
     enabled: false
     # Anonymous searches per minute per client (beyond that 429 RATE_LIMITED; 0 = no limit),
     # and the most hits one anonymous search answers (security review L12).

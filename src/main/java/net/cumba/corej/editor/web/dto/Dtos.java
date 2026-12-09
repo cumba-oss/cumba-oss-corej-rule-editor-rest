@@ -157,7 +157,8 @@ public final class Dtos
      * {@code GET /api/status}: what the session looks at and the dirty states the server knows
      * (unsaved is the browser's). A session without a workspace of its own — every read-only one,
      * and an editor before their first write — looks at a branch or tag of the shared store:
-     * nothing uncommitted, nothing unpushed.
+     * nothing uncommitted, nothing unpushed. A request without a session, while anonymous read is
+     * served, gets the anonymous snapshot's view ({@code anonymous: true}).
      */
     public record Status(
             @Schema(description = "the branch, or the tag, the session looks at") String branch,
@@ -166,7 +167,8 @@ public final class Dtos
             @Schema(description = "changes outside the editable trees (never staged)") List<ChangedFile> ignored,
             UnpushedInfo unpushed,
             @Schema(description = "whether 'branch' names a branch or a tag; a tag is reviewable, never writable (409 TAG_VIEW)") RefKey.Kind refKind,
-            @Schema(description = "the answer comes from the session's own workspace; false: the session reads the shared store (every read-only session, a tag in view, an editor before the first write, which makes the workspace)") boolean workspace)
+            @Schema(description = "the answer comes from the session's own workspace; false: the session reads the shared store (every read-only session, a tag in view, an editor before the first write, which makes the workspace)") boolean workspace,
+            @Schema(description = "the answer is the anonymous read snapshot (a request without a session while anonymous read is served): the default branch, read-only, nothing uncommitted or unpushed, no workspace; false for every session's answer. A client that holds a session and gets true has lost it: its cookie no longer authenticates") boolean anonymous)
     {
 
         public Status

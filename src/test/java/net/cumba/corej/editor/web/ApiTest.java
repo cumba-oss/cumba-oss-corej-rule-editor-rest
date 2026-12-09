@@ -110,6 +110,13 @@ class ApiTest
                 .andExpect(status().isUnauthorized()).andReturn()));
         assertEquals("UNAUTHENTICATED", problem(mvc.perform(get("/api/search?q=x"))
                 .andExpect(status().isUnauthorized()).andReturn()));
+        // the anonymous mode not configured: a read POST is UNAUTHENTICATED too, never
+        // ANONYMOUS_READ_OFF (PLAN-feature-rule-editor-anonymous-read-ui.md ANR-C8)
+        MockHttpSession none = new MockHttpSession();
+        assertEquals("UNAUTHENTICATED", problem(mvc
+                .perform(post("/api/analyse").session(none).header(CSRF_HEADER, csrf(mvc, none))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized()).andReturn()));
         mvc.perform(get("/api/info")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.service").value("corej-rule-editor-rest"))
                 .andExpect(jsonPath("$.repository.owner").value(RemoteRepo.OWNER))

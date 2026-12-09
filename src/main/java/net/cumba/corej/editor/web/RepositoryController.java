@@ -85,33 +85,60 @@ public class RepositoryController
      * workspace and looks at a branch ({@code workspace: true}) also the uncommitted changes inside
      * and outside the editable trees and the branch's unpushed state. A session that looks at the
      * shared store (every read-only one, an editor on a tag, an editor before their first write)
-     * has nothing uncommitted and nothing unpushed.
+     * has nothing uncommitted and nothing unpushed. A request without a session reads the anonymous
+     * snapshot's view while the instance serves one ({@code anonymous: true}, the default branch,
+     * read-only; PLAN-feature-rule-editor-anonymous-read-ui.md ANR-C7) — also a request whose
+     * session expired, so a client holding a session reads {@code anonymous: true} as the session
+     * lost.
      *
      * @throws net.cumba.corej.editor.error.EditorException
-     *             404 {@code NOT_FOUND} when the branch or tag in view is gone from the forge (a
-     *             switch away from it is still accepted); 401 {@code FORGE_REFUSED} when the forge
-     *             refused the session's re-probe; 502 {@code FORGE_UNAVAILABLE} when it has not
-     *             confirmed the session's read access within the grace period; 503
-     *             {@code WORKSPACE_BUSY}
+     *             401 {@code ANONYMOUS_READ_OFF} without a session while anonymous read is
+     *             configured but serves nothing right now, 401 {@code UNAUTHENTICATED} without a
+     *             session when it is not configured; 404 {@code NOT_FOUND} when the branch or tag
+     *             in view is gone from the forge (a switch away from it is still accepted); 401
+     *             {@code FORGE_REFUSED} when the forge refused the session's re-probe; 502
+     *             {@code FORGE_UNAVAILABLE} when it has not confirmed the session's read access
+     *             within the grace period; 503 {@code WORKSPACE_BUSY}
      * @throws IOException
      *             when the workspace cannot be read or written
      */
     @GetMapping("/status")
     @Operation(
-            summary = "The dirty states the server tracks: uncommitted files and unpushed commits")
+            summary = "The dirty states the server tracks: uncommitted files and unpushed commits;"
+                    + " without a session the anonymous read snapshot's view (anonymous: true),"
+                    + " or 401 ANONYMOUS_READ_OFF while anonymous read is configured but serves"
+                    + " nothing right now")
     public Dtos.Status status(@AuthenticationPrincipal SessionUser aUser,
             HttpServletRequest aRequest)
         throws IOException
     {
+        if (aUser == null)
+        {
+            // no session: the anonymous snapshot's view, or 401 ANONYMOUS_READ_OFF /
+            // UNAUTHENTICATED as every read answers (ANR-C7; Access.read decides)
+            return access.read(null, aRequest, RepositoryController::anonymousStatus);
+        }
         return access.session(aUser, aRequest, (ws, here) ->
         {
             WorkTreeStatus st = ws.status();
             String branch = ws.currentBranch();
             return new Dtos.Status(branch, ws.head().name(), ws.defaultBranch(), !aUser.canWrite(),
-                    st.allowed(), st.ignored(), ws.unpushed(branch), RefKey.Kind.BRANCH, true);
+                    st.allowed(), st.ignored(), ws.unpushed(branch), RefKey.Kind.BRANCH, true,
+                    false);
         }, here -> new Dtos.Status(here.ref().name(), here.commit().name(), aUser.defaultBranch(),
                 !aUser.canWrite(), List.of(), List.of(), UnpushedInfo.NONE, here.ref().kind(),
-                false));
+                false, false));
+    }
+
+
+    /**
+     * The anonymous snapshot as a status: its branch, which is the default branch, at its commit;
+     * read-only, nothing uncommitted or unpushed, no workspace.
+     */
+    private static Dtos.Status anonymousStatus(Access.View aView)
+    {
+        return new Dtos.Status(aView.branch(), aView.head(), aView.branch(), true, List.of(),
+                List.of(), UnpushedInfo.NONE, RefKey.Kind.BRANCH, false, true);
     }
 
 

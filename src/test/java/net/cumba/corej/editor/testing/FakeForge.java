@@ -12,7 +12,7 @@ import net.cumba.corej.editor.forge.RepositoryAccess;
 
 /**
  * A forge in memory: tokens map to users, each token has a repository access and a receive-pack
- * answer; anonymous visibility is a switch. The web tests log in against this; the HTTP clients
+ * answer; anonymous visibility is a setting. The web tests log in against this; the HTTP clients
  * have their own fake server.
  */
 public final class FakeForge implements ForgeClient
@@ -36,7 +36,9 @@ public final class FakeForge implements ForgeClient
 
     private final Map<String, Grant> grants = new ConcurrentHashMap<>();
 
-    private volatile boolean anonymouslyReadable;
+    private volatile Visibility anonymousVisibility = Visibility.NOT_PUBLIC;
+
+    private final AtomicInteger anonymousProbes = new AtomicInteger();
 
     private final AtomicInteger receivePackProbes = new AtomicInteger();
 
@@ -73,9 +75,17 @@ public final class FakeForge implements ForgeClient
     }
 
 
-    public void setAnonymouslyReadable(boolean aReadable)
+    /** What the anonymous-visibility probe answers from now on ({@code NOT_PUBLIC} until set). */
+    public void setAnonymousVisibility(Visibility aVisibility)
     {
-        anonymouslyReadable = aReadable;
+        anonymousVisibility = aVisibility;
+    }
+
+
+    /** How many anonymous-visibility probes were sent. */
+    public int anonymousProbes()
+    {
+        return anonymousProbes.get();
     }
 
 
@@ -159,9 +169,10 @@ public final class FakeForge implements ForgeClient
 
 
     @Override
-    public boolean anonymouslyReadable(RepositoryCoordinates aRepository)
+    public Visibility anonymousVisibility(RepositoryCoordinates aRepository)
     {
-        return anonymouslyReadable;
+        anonymousProbes.incrementAndGet();
+        return anonymousVisibility;
     }
 
 

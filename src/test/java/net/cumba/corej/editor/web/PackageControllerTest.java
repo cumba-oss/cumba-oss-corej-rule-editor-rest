@@ -23,6 +23,7 @@ import net.cumba.corej.authoring.AuthoredRuleAssembler.StandardVersion;
 import net.cumba.corej.editor.corpus.CorpusAnalysisIndex;
 import net.cumba.corej.editor.corpus.CorpusLayout;
 import net.cumba.corej.editor.error.EditorException;
+import net.cumba.corej.editor.forge.ForgeClient;
 import net.cumba.corej.editor.git.AnonymousClone;
 import net.cumba.corej.editor.run.ExportJob;
 import net.cumba.corej.editor.run.ExportReport;
@@ -159,7 +160,7 @@ class PackageControllerTest extends PackageApiSupport
     @Test
     void anonymousAndReadOnlyReadTheListingOfTheDefaultBranch() throws Exception
     {
-        forge.setAnonymouslyReadable(true);
+        forge.setAnonymousVisibility(ForgeClient.Visibility.PUBLIC);
         anonymous.refresh();
         JsonNode anon = ok(get("/api/packages"));
         assertEquals("main", anon.path("branch").asString());
@@ -389,7 +390,7 @@ class PackageControllerTest extends PackageApiSupport
         assertEquals("READ_ONLY",
                 refused(json(put("/api/packages/standards"), reader.session(), reader.csrf(), body),
                         403).path("code").asString());
-        forge.setAnonymouslyReadable(true);
+        forge.setAnonymousVisibility(ForgeClient.Visibility.PUBLIC);
         anonymous.refresh();
         MockHttpSession nobody = new MockHttpSession();
         assertEquals("UNAUTHENTICATED", refused(json(put("/api/packages/standards"), nobody,

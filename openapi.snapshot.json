@@ -1841,6 +1841,10 @@
       },
       "Status" : {
         "properties" : {
+          "anonymous" : {
+            "description" : "the answer is the anonymous read snapshot (a request without a session while anonymous read is served): the default branch, read-only, nothing uncommitted or unpushed, no workspace; false for every session's answer. A client that holds a session and gets true has lost it: its cookie no longer authenticates",
+            "type" : "boolean"
+          },
           "branch" : {
             "description" : "the branch, or the tag, the session looks at",
             "type" : "string"
@@ -3163,7 +3167,7 @@
             "description" : "OK"
           }
         },
-        "summary" : "The dirty states the server tracks: uncommitted files and unpushed commits",
+        "summary" : "The dirty states the server tracks: uncommitted files and unpushed commits; without a session the anonymous read snapshot's view (anonymous: true), or 401 ANONYMOUS_READ_OFF while anonymous read is configured but serves nothing right now",
         "tags" : [ "repository" ]
       }
     },

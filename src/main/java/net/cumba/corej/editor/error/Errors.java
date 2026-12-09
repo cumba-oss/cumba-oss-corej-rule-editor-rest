@@ -24,6 +24,21 @@ public final class Errors
     }
 
 
+    /**
+     * 401 {@code ANONYMOUS_READ_OFF} — a request without a session to a read endpoint while the
+     * anonymous read mode is configured ({@code editor.anonymous.enabled}) but serves nothing right
+     * now: the repository is not public (any more), or no snapshot could be fetched yet
+     * (PLAN-feature-rule-editor-anonymous-read-ui.md ANR-C8). The client tells "the mode went off"
+     * from "this needs a login" ({@code UNAUTHENTICATED}) without a second request.
+     */
+    public static EditorException anonymousReadOff()
+    {
+        return new EditorException(HttpStatus.UNAUTHORIZED, "ANONYMOUS_READ_OFF",
+                "this instance serves no anonymous reading right now; log in first: "
+                        + "POST /api/session/login");
+    }
+
+
     /** 401 — the forge refused the token, or it cannot read the configured repository. */
     public static EditorException forgeRefused(String aMessage)
     {

@@ -115,4 +115,26 @@ class GitHubClientTest
                         RepositoryCoordinates.parse("https://github.com/cumba-oss/x.git"), "main",
                         "b"));
     }
+
+
+    @Test
+    void theAnonymousProbeOnGitHubsAnswers()
+    {
+        // ANR-C9 on GitHub's shapes: a private repository answers an anonymous git client 401, a
+        // renamed one redirects (301, never followed), throttling is 429 - no verdict
+        RepositoryCoordinates repo = RepositoryCoordinates
+                .parse(server.baseUrl() + "/acme/rules.git", true, false);
+        String path = "/acme/rules.git/info/refs?service=git-upload-pack";
+        server.on(path, 200, "001e# service=git-upload-pack\n0000");
+        assertEquals(ForgeClient.Visibility.PUBLIC, client.anonymousVisibility(repo));
+        assertEquals("", server.seen().get(0).header("Authorization"), "no credentials");
+        server.on(path, 401, "");
+        assertEquals(ForgeClient.Visibility.NOT_PUBLIC, client.anonymousVisibility(repo));
+        server.on(path, 301, "");
+        assertEquals(ForgeClient.Visibility.NOT_PUBLIC, client.anonymousVisibility(repo));
+        server.on(path, 429, "");
+        assertEquals(ForgeClient.Visibility.UNKNOWN, client.anonymousVisibility(repo));
+        server.on(path, 503, "");
+        assertEquals(ForgeClient.Visibility.UNKNOWN, client.anonymousVisibility(repo));
+    }
 }

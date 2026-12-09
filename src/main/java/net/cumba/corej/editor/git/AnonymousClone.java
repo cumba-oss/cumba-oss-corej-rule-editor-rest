@@ -5,6 +5,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.InstantSource;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.Optional;
 import net.cumba.corej.editor.config.EditorProperties;
@@ -16,6 +19,7 @@ import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.Ref;
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -27,11 +31,24 @@ import org.springframework.stereotype.Component;
  * {@code <workspace-root>/.anonymous.git} is deleted at start-up).
  *
  * <p>
- * Every refresh first re-probes anonymous visibility, and the mode switches itself off when the
- * probe fails: a repository turned private must stop being served. What is served moves ONLY in a
- * refresh, after its own probe succeeded — never because an authenticated user's fetch moved the
- * store — so an anonymous reader never sees a commit the store received after the repository turned
- * private. An anonymous refresh fetches without credentials.
+ * Every refresh first re-probes anonymous visibility, and acts on the probe's three answers
+ * (PLAN-feature-rule-editor-anonymous-read-ui.md ANR-C9): {@code PUBLIC} refreshes the snapshot;
+ * {@code NOT_PUBLIC} — the repository turned private, or moved — switches the mode off at once,
+ * since such a repository must stop being served; {@code UNKNOWN} — the forge did not answer (down,
+ * throttling, unreachable) — keeps the mode and the snapshot it serves, fetches nothing, and warns
+ * on every refresh with how long the probe has gone unanswered, so a forge hiccup never ends the
+ * mode. The scheduled refresh keeps probing while the configuration says on, so a mode a
+ * {@code NOT_PUBLIC} answer switched off comes back by itself once the repository is public again
+ * (ANR-Q4 (a)).
+ * </p>
+ *
+ * <p>
+ * A probe reads the ref advertisement; it is never a fetch. The store is fetched for this mode only
+ * after a {@code PUBLIC} answer, so a private repository is never fetched on a schedule — only its
+ * users' own tokens fetch it. What is served moves ONLY in a refresh, after its own probe answered
+ * {@code PUBLIC} — never because an authenticated user's fetch moved the store — so an anonymous
+ * reader never sees a commit the store received after the repository turned private. An anonymous
+ * refresh fetches without credentials.
  * </p>
  */
 @Component
@@ -63,7 +80,12 @@ public class AnonymousClone
 
     private final boolean deprecatedIntervalSet;
 
+    private final InstantSource clock;
+
     private volatile boolean enabled;
+
+    /** When the probe stopped answering; null while it answers. Guarded by {@code this}. */
+    private @Nullable Instant unansweredSince;
 
     private volatile @Nullable Snapshot snapshot;
 
@@ -82,9 +104,19 @@ public class AnonymousClone
      * @throws IllegalArgumentException
      *             when the configured repository URL is refused
      */
+    @Autowired
     public AnonymousClone(EditorProperties aProperties, ForgeClient aForge, SharedStore aStore,
             RefTrees aTrees)
     {
+        this(aProperties, aForge, aStore, aTrees, InstantSource.system());
+    }
+
+
+    /** As the public constructor, with the clock that times an unanswered probe. */
+    AnonymousClone(EditorProperties aProperties, ForgeClient aForge, SharedStore aStore,
+            RefTrees aTrees, InstantSource aClock)
+    {
+        clock = aClock;
         configured = aProperties.getAnonymous().isEnabled();
         repository = aProperties.coordinates();
         configuredDefaultBranch = aProperties.getRepository().configuredDefaultBranch();
@@ -138,6 +170,17 @@ public class AnonymousClone
     }
 
 
+    /**
+     * Whether the configuration asks for the mode ({@code editor.anonymous.enabled}), whatever the
+     * probe says right now: with {@link #available()} false it tells "switched off for now" from
+     * "not offered" (ANR-C8, {@code 401 ANONYMOUS_READ_OFF}).
+     */
+    public boolean configured()
+    {
+        return configured;
+    }
+
+
     /** Whether anonymous reads are served right now. */
     public boolean available()
     {
@@ -154,15 +197,17 @@ public class AnonymousClone
 
     /**
      * The periodic {@link #refresh()}, every {@code editor.shared-store.refresh-interval} (default
-     * ten minutes) after the previous one ended; a no-op while the mode is off, so a mode a failed
-     * probe switched off stays off — and a private repository is never fetched on a schedule: only
-     * its users' own tokens fetch it.
+     * ten minutes) after the previous one ended, for as long as the configuration says on — also
+     * while a {@code NOT_PUBLIC} answer has the mode off, so it comes back by itself once the
+     * repository is public again (ANR-Q4 (a)). While it is off a refresh only probes: a private
+     * repository is never fetched on a schedule, only its users' own tokens fetch it. A no-op while
+     * {@code editor.anonymous.enabled} is false.
      */
     @Scheduled(fixedDelayString = "${editor.shared-store.refresh-interval:PT10M}",
             initialDelayString = "${editor.shared-store.refresh-interval:PT10M}")
     public void scheduledRefresh()
     {
-        if (enabled)
+        if (configured)
         {
             refresh();
         }
@@ -170,11 +215,13 @@ public class AnonymousClone
 
 
     /**
-     * Re-probes visibility, then refreshes the shared store without credentials and moves the
-     * snapshot to the default branch's commit. Never throws: a failure logs, keeps the previous
-     * snapshot, and — for a failed visibility probe — disables the mode. A no-op while
-     * {@code editor.anonymous.enabled} is false: the configuration decides whether the mode exists,
-     * a caller never switches it on.
+     * Re-probes visibility and acts on the answer: {@code PUBLIC} refreshes the shared store
+     * without credentials and moves the snapshot to the default branch's commit (switching the mode
+     * on again after a {@code NOT_PUBLIC} answer had it off); {@code NOT_PUBLIC} switches the mode
+     * off and drops the snapshot; {@code UNKNOWN} changes nothing, fetches nothing, and warns with
+     * how long the probe has gone unanswered. Never throws: a failed fetch logs and keeps the
+     * previous snapshot. A no-op while {@code editor.anonymous.enabled} is false: the configuration
+     * decides whether the mode exists, a caller never switches it on.
      */
     public synchronized void refresh()
     {
@@ -182,13 +229,21 @@ public class AnonymousClone
         {
             return;
         }
-        if (!forge.anonymouslyReadable(repository))
+        ForgeClient.Visibility visibility = forge.anonymousVisibility(repository);
+        if (visibility == ForgeClient.Visibility.UNKNOWN)
+        {
+            unanswered();
+            return;
+        }
+        unansweredSince = null;
+        if (visibility == ForgeClient.Visibility.NOT_PUBLIC)
         {
             if (enabled)
             {
                 LOG.log(System.Logger.Level.WARNING,
-                        "anonymous read disabled: {0} is not "
-                                + "anonymously readable (the repository may have turned private)",
+                        "anonymous read disabled: {0} is not anonymously readable (the repository "
+                                + "may have turned private, moved or been renamed); it is served "
+                                + "again once a refresh finds it public",
                         repository.url());
             }
             enabled = false;
@@ -205,12 +260,44 @@ public class AnonymousClone
                 throw new IOException("the remote has no branch '" + branch + "'");
             }
             snapshot = new Snapshot(branch, commit, trees.source(commit));
+            if (!enabled)
+            {
+                LOG.log(System.Logger.Level.INFO,
+                        "anonymous read enabled again: {0} is anonymously readable",
+                        repository.url());
+            }
             enabled = true;
         }
         catch (IOException | GitAPIException | RuntimeException e)
         {
             LOG.log(System.Logger.Level.WARNING, "anonymous clone refresh failed: " + e, e);
         }
+    }
+
+
+    /**
+     * The probe got no answer: the mode and its snapshot stay as they are, and every such refresh
+     * says so with how long the probe has gone unanswered.
+     */
+    private void unanswered()
+    {
+        Instant now = clock.instant();
+        Instant since = unansweredSince;
+        if (since == null)
+        {
+            since = now;
+            unansweredSince = now;
+        }
+        Duration unanswered = Duration.between(since, now).truncatedTo(ChronoUnit.SECONDS);
+        Snapshot served = snapshot;
+        LOG.log(System.Logger.Level.WARNING,
+                "anonymous read: the visibility probe of {0} got no answer (unanswered for {1}); "
+                        + "{2} until it answers",
+                repository.url(), unanswered,
+                enabled && served != null
+                        ? "the mode stays on, serving " + served.branch() + " at "
+                                + served.commit().abbreviate(12).name()
+                        : "nothing changes and nothing is fetched");
     }
 
 

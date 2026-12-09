@@ -10,12 +10,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.LogRecord;
 import net.cumba.corej.editor.config.EditorProperties;
 import net.cumba.corej.editor.corpus.CorpusLayout;
+import net.cumba.corej.editor.forge.ForgeClient;
 import net.cumba.corej.editor.testing.FakeForge;
 import net.cumba.corej.editor.testing.RemoteRepo;
 import org.eclipse.jgit.api.errors.GitAPIException;
@@ -25,8 +28,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * §5.1.6: snapshot reads out of the shared store, re-probe on every refresh, self-disabling — and
- * the snapshot moves only in the mode's own refresh, after its own probe.
+ * §5.1.6: snapshot reads out of the shared store, re-probe on every refresh, the probe's three
+ * answers (PLAN-feature-rule-editor-anonymous-read-ui.md ANR-C9: off on {@code NOT_PUBLIC}, on
+ * again on {@code PUBLIC}, unchanged on {@code UNKNOWN}) — and the snapshot moves only in the
+ * mode's own refresh, after its own probe.
  */
 class AnonymousCloneTest
 {
@@ -47,7 +52,7 @@ class AnonymousCloneTest
     {
         remote = RemoteRepo.create(tmp.resolve("remote"));
         forge = new FakeForge();
-        forge.setAnonymouslyReadable(true);
+        forge.setAnonymousVisibility(ForgeClient.Visibility.PUBLIC);
         props = new EditorProperties();
         props.getRepository().setUrl(remote.url());
         props.getRepository().setAllowFile(true); // the fixture remote is file:// (L3: tests only)
@@ -57,13 +62,16 @@ class AnonymousCloneTest
         props.getSharedStore().setMinFetchInterval(Duration.ZERO);
     }
 
+    /** The clock of {@link #newClone()}'s mode; a test moves it. */
+    private final AtomicReference<Instant> now = new AtomicReference<>(
+            Instant.parse("2026-12-09T10:00:00Z"));
 
     /** The mode over a store of its own, as the application wires them. */
     private AnonymousClone newClone()
     {
         SharedStore store = new SharedStore(props);
         stores.add(store);
-        return new AnonymousClone(props, forge, store, new RefTrees(store, props));
+        return new AnonymousClone(props, forge, store, new RefTrees(store, props), now::get);
     }
 
 
@@ -116,20 +124,135 @@ class AnonymousCloneTest
 
 
     @Test
-    void switchesItselfOffWhenTheRepositoryStopsBeingPublic()
+    void switchesOffWhenTheRepositoryStopsBeingPublicAndOnAgainWhenItIsPublicAgain()
+        throws IOException, GitAPIException
     {
+        // ANR-Q4 (a): the scheduled refresh keeps probing while the configuration says on
         AnonymousClone clone = newClone();
         clone.start();
         assertTrue(clone.available());
-        forge.setAnonymouslyReadable(false);
+        assertTrue(clone.configured());
+        forge.setAnonymousVisibility(ForgeClient.Visibility.NOT_PUBLIC);
         clone.scheduledRefresh();
         assertFalse(clone.available());
         assertTrue(clone.snapshot().isEmpty());
-        forge.setAnonymouslyReadable(true);
+        assertTrue(clone.configured(), "configured, but off for now");
+        remote.commitAndPush("main", Map.of(RemoteRepo.CHECK_F, "Core: public again\n"), "again");
+        forge.setAnonymousVisibility(ForgeClient.Visibility.PUBLIC);
+        try (WorkspaceRetentionTest.LogCapture log = new WorkspaceRetentionTest.LogCapture(
+                AnonymousClone.class))
+        {
+            clone.scheduledRefresh();
+            assertTrue(clone.available(), "public again: served again, by the schedule itself");
+            assertEquals(1, log.records.size());
+            assertEquals(java.util.logging.Level.INFO, log.records.get(0).getLevel());
+            assertTrue(log.records.get(0).getMessage().startsWith("anonymous read enabled again"),
+                    log.records.get(0).getMessage());
+        }
+        assertEquals(remote.tip("main"), clone.snapshot().orElseThrow().commit(),
+                "the refresh that switched it on fetched the current head");
+    }
+
+
+    @Test
+    void anUnansweredProbeKeepsTheModeAndItsSnapshotAndFetchesNothing()
+        throws IOException, GitAPIException
+    {
+        AnonymousClone clone = newClone();
+        clone.start();
+        AnonymousClone.Snapshot before = clone.snapshot().orElseThrow();
+        remote.commitAndPush("main", Map.of(RemoteRepo.CHECK_F, "Core: newer\n"), "newer");
+        forge.setAnonymousVisibility(ForgeClient.Visibility.UNKNOWN); // a 429, a 5xx, a timeout
+        try (WorkspaceRetentionTest.LogCapture log = new WorkspaceRetentionTest.LogCapture(
+                AnonymousClone.class))
+        {
+            clone.scheduledRefresh();
+            now.set(now.get().plus(Duration.ofMinutes(10)));
+            clone.scheduledRefresh();
+            now.set(now.get().plus(Duration.ofMinutes(10)).plusMillis(400));
+            clone.scheduledRefresh();
+            assertTrue(clone.available(), "a forge hiccup never ends the mode (ANR-F5)");
+            assertEquals(before, clone.snapshot().orElseThrow(), "the same snapshot, unmoved");
+            assertEquals(3, log.records.size(), "every unanswered refresh warns");
+            List<Object> unanswered = new ArrayList<>();
+            for (LogRecord r : log.records)
+            {
+                assertEquals(java.util.logging.Level.WARNING, r.getLevel());
+                assertTrue(r.getMessage().startsWith("anonymous read: the visibility probe of"),
+                        r.getMessage());
+                assertEquals(remote.url(), r.getParameters()[0]);
+                assertTrue(
+                        String.valueOf(r.getParameters()[2])
+                                .startsWith("the mode stays on, serving main at "),
+                        r.getParameters()[2].toString());
+                unanswered.add(r.getParameters()[1]);
+            }
+            assertEquals(List.of(Duration.ZERO, Duration.ofMinutes(10), Duration.ofMinutes(20)),
+                    unanswered, "how long the probe has gone unanswered, to the second");
+        }
+        StoreState store = stores.get(0).state().orElseThrow();
+        assertEquals(before.commit(), store.heads().get("main"), "no fetch without an answer");
+
+        // the probe answers again: the next refresh fetches, and a later silence counts afresh
+        forge.setAnonymousVisibility(ForgeClient.Visibility.PUBLIC);
         clone.scheduledRefresh();
-        assertFalse(clone.available(), "once off, the scheduled refresh does not re-enable");
-        clone.refresh();
-        assertTrue(clone.available(), "an explicit refresh does");
+        assertEquals(remote.tip("main"), clone.snapshot().orElseThrow().commit());
+        forge.setAnonymousVisibility(ForgeClient.Visibility.UNKNOWN);
+        try (WorkspaceRetentionTest.LogCapture log = new WorkspaceRetentionTest.LogCapture(
+                AnonymousClone.class))
+        {
+            clone.scheduledRefresh();
+            assertEquals(Duration.ZERO, log.records.get(0).getParameters()[1]);
+        }
+    }
+
+
+    @Test
+    void anUnansweredProbeNeitherSwitchesAnOffModeOnNorServesAnything()
+    {
+        AnonymousClone clone = newClone();
+        clone.start();
+        forge.setAnonymousVisibility(ForgeClient.Visibility.NOT_PUBLIC);
+        clone.scheduledRefresh();
+        assertFalse(clone.available());
+        forge.setAnonymousVisibility(ForgeClient.Visibility.UNKNOWN);
+        try (WorkspaceRetentionTest.LogCapture log = new WorkspaceRetentionTest.LogCapture(
+                AnonymousClone.class))
+        {
+            clone.scheduledRefresh();
+            assertFalse(clone.available(), "no answer is no verdict: off stays off");
+            assertEquals("nothing changes and nothing is fetched",
+                    log.records.get(0).getParameters()[2]);
+        }
+        // and the first probe at start-up unanswered: on, but nothing to serve yet
+        forge.setAnonymousVisibility(ForgeClient.Visibility.UNKNOWN);
+        AnonymousClone fresh = newClone();
+        fresh.start();
+        assertFalse(fresh.available());
+        assertTrue(fresh.configured());
+        forge.setAnonymousVisibility(ForgeClient.Visibility.PUBLIC);
+        fresh.scheduledRefresh();
+        assertTrue(fresh.available(), "served once the probe answers");
+    }
+
+
+    @Test
+    void aScheduledRefreshWhileOffProbesButNeverFetchesUntilPublic()
+    {
+        // a probe is not a fetch: a private repository is never fetched on a schedule
+        forge.setAnonymousVisibility(ForgeClient.Visibility.NOT_PUBLIC);
+        AnonymousClone clone = newClone();
+        clone.start();
+        int probes = forge.anonymousProbes();
+        clone.scheduledRefresh();
+        clone.scheduledRefresh();
+        assertEquals(probes + 2, forge.anonymousProbes(), "the schedule keeps probing");
+        assertFalse(clone.available());
+        assertFalse(Files.exists(storeDir()), "nothing fetched while not public");
+        forge.setAnonymousVisibility(ForgeClient.Visibility.PUBLIC);
+        clone.scheduledRefresh();
+        assertTrue(clone.available());
+        assertTrue(Files.isDirectory(storeDir().resolve("objects")), "fetched after PUBLIC");
     }
 
 
@@ -141,7 +264,9 @@ class AnonymousCloneTest
         clone.start();
         clone.scheduledRefresh();
         assertFalse(clone.available());
+        assertFalse(clone.configured());
         assertFalse(Files.exists(storeDir()));
+        assertEquals(0, forge.anonymousProbes(), "not even a probe");
     }
 
 
@@ -186,7 +311,7 @@ class AnonymousCloneTest
         AnonymousClone clone = newClone();
         clone.start();
         assertTrue(clone.available());
-        forge.setAnonymouslyReadable(false);
+        forge.setAnonymousVisibility(ForgeClient.Visibility.NOT_PUBLIC);
         try (WorkspaceRetentionTest.LogCapture log = new WorkspaceRetentionTest.LogCapture(
                 AnonymousClone.class))
         {
@@ -211,7 +336,8 @@ class AnonymousCloneTest
         AnonymousClone clone = newClone();
         clone.start();
         AnonymousClone.Snapshot before = clone.snapshot().orElseThrow();
-        forge.setAnonymouslyReadable(false); // the repository turns private ...
+        forge.setAnonymousVisibility(ForgeClient.Visibility.NOT_PUBLIC); // the repository turns
+                                                                         // private ...
         remote.commitAndPush("main", Map.of(RemoteRepo.CHECK_F, "Core: private now\n"), "private");
         StoreState moved = stores.get(0).refreshNow(null); // ... and a signed-in user fetches
         assertEquals(remote.tip("main"), moved.heads().get("main"), "the store has the commit");

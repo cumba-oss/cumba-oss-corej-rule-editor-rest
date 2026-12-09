@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import net.cumba.corej.editor.forge.ForgeClient;
 import net.cumba.corej.editor.git.AnonymousClone;
 import net.cumba.corej.editor.run.PoolFill;
 import net.cumba.corej.editor.run.RunService;
@@ -189,7 +190,7 @@ class PackageExportTest extends PackageApiSupport
     @Test
     void anAnonymousCallerExportsTheSnapshot() throws Exception
     {
-        forge.setAnonymouslyReadable(true);
+        forge.setAnonymousVisibility(ForgeClient.Visibility.PUBLIC);
         anonymous.refresh();
         assertGolden("expected-release", zip(export(null, selection(false))));
     }
@@ -321,7 +322,7 @@ class PackageExportTest extends PackageApiSupport
     @Test
     void aFullPoolIsRunBusyBeforeTheInputIsCopied() throws Exception
     {
-        forge.setAnonymouslyReadable(true);
+        forge.setAnonymousVisibility(ForgeClient.Visibility.PUBLIC);
         anonymous.refresh();
         Session reader = session(false);
         Path scratchRoot = workspaces().resolve(".runs");

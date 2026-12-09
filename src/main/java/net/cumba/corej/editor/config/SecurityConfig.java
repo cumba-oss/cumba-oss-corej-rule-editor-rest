@@ -4,9 +4,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import net.cumba.corej.editor.error.EditorException;
+import net.cumba.corej.editor.error.Errors;
 import net.cumba.corej.editor.git.AnonymousClone;
 import net.cumba.corej.editor.session.EvictedSessions;
 import net.cumba.corej.editor.session.LoginService;
@@ -31,6 +34,9 @@ import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -48,7 +54,9 @@ import tools.jackson.databind.json.JsonMapper;
  * <li>an unauthenticated API call answers 401 as an RFC 9457 problem ({@code UNAUTHENTICATED}),
  * never a redirect — {@code SESSION_EVICTED} (with the evicted session's {@code mode} and the
  * {@code reason}) once for a client whose session the session limits ended
- * (PLAN-feature-rule-editor-session-limits SLM-C4); a CSRF failure 403 ({@code CSRF});</li>
+ * (PLAN-feature-rule-editor-session-limits SLM-C4), {@code ANONYMOUS_READ_OFF} for a read while the
+ * anonymous mode is configured but serves nothing right now; a CSRF failure 403
+ * ({@code CSRF});</li>
  * <li>the read endpoints — the engine's buffer-in POSTs included — are served to a session, and to
  * nobody else unless the instance serves the anonymous snapshot right now (§5.1.6). That is decided
  * HERE, before a body is read (security review M2: an unauthenticated POST was deserialised in full
@@ -74,7 +82,7 @@ public class SecurityConfig
     {
             "/api/explorer", "/api/search", "/api/files", "/api/files/content", "/api/scenarios",
             "/api/related", "/api/engine/functions", "/api/engine/cdt-directives",
-            "/api/engine/schema", "/api/engine/ct", "/api/packages"
+            "/api/engine/schema", "/api/engine/ct", "/api/packages", "/api/status"
     };
 
     /** The login; open, and never answered with a session-limit tombstone. */
@@ -90,6 +98,30 @@ public class SecurityConfig
             "/api/analyse", "/api/cdt/parse", "/api/cdt/splice", "/api/cdt/expectations",
             "/api/run", "/api/packages/export"
     };
+
+    /**
+     * The read endpoints as ONE method-aware matcher — {@code GET} of {@link #READ_GETS},
+     * {@code POST} of {@link #READ_POSTS} — used both by the access rules and by the entry point's
+     * choice of {@code ANONYMOUS_READ_OFF}, so the two cannot drift
+     * (PLAN-feature-rule-editor-anonymous-read-ui.md ANR-C8).
+     */
+    static final RequestMatcher READ_REQUESTS = readRequests();
+
+    private static RequestMatcher readRequests()
+    {
+        PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
+        List<RequestMatcher> matchers = new ArrayList<>();
+        for (String path : READ_GETS)
+        {
+            matchers.add(paths.matcher(HttpMethod.GET, path));
+        }
+        for (String path : READ_POSTS)
+        {
+            matchers.add(paths.matcher(HttpMethod.POST, path));
+        }
+        return new OrRequestMatcher(matchers);
+    }
+
 
     /**
      * Keeps the security context in the HTTP session, so a login authenticates the session's later
@@ -112,8 +144,8 @@ public class SecurityConfig
 
     /**
      * Grants a read to a signed-in session, or to anyone while the anonymous snapshot is served
-     * (security review M2). Evaluated per request: anonymous mode switches itself off when the
-     * repository turns private (§5.1.6), and this gate follows at once.
+     * (security review M2). Evaluated per request: anonymous mode switches off when the repository
+     * turns private and on again when it is public again (§5.1.6), and this gate follows at once.
      */
     static AuthorizationManager<RequestAuthorizationContext> readers(AnonymousClone aAnonymous)
     {
@@ -153,10 +185,12 @@ public class SecurityConfig
      * login, basic auth or logout endpoint, and no HSTS header (the TLS proxy owns it). Access:
      * {@code /api/info}, {@code /api/session/csrf}, the OpenAPI document and Swagger UI GETs and
      * {@code POST /api/session/login} are open; {@code READ_GETS} / {@code READ_POSTS} need a
-     * session or the served anonymous snapshot; every other {@code /api/**} needs a session;
-     * anything else is open. Refusals answer {@code application/problem+json}: 401
-     * {@code UNAUTHENTICATED} ({@code SESSION_EVICTED} once for a session the session limits
-     * ended), 403 {@code CSRF} for a missing or invalid token, 403 {@code FORBIDDEN} otherwise.
+     * session or the served anonymous snapshot ({@link #READ_REQUESTS}); every other
+     * {@code /api/**} needs a session; anything else is open. Refusals answer
+     * {@code application/problem+json}: 401 {@code UNAUTHENTICATED} ({@code SESSION_EVICTED} once
+     * for a session the session limits ended, {@code ANONYMOUS_READ_OFF} for a read while the
+     * anonymous mode is configured but serves nothing), 403 {@code CSRF} for a missing or invalid
+     * token, 403 {@code FORBIDDEN} otherwise.
      *
      * @param aHttp
      *            the builder being configured
@@ -193,7 +227,7 @@ public class SecurityConfig
                 .httpBasic(AbstractHttpConfigurer::disable).logout(AbstractHttpConfigurer::disable)
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint(
-                                (req, resp, ex) -> unauthenticated(req, resp, aEvicted))
+                                (req, resp, ex) -> unauthenticated(req, resp, aEvicted, aAnonymous))
                         .accessDeniedHandler(deniedHandler(aEvicted)))
                 .authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.GET, "/api/info", "/api/session/csrf",
@@ -202,9 +236,8 @@ public class SecurityConfig
                         .permitAll().requestMatchers(HttpMethod.POST, LOGIN_PATH).permitAll()
                         // Reads: a session, or the anonymous snapshot while it is served —
                         // decided before the body is read; CSRF still applies to the POSTs.
-                        .requestMatchers(HttpMethod.GET, READ_GETS).access(readers)
-                        .requestMatchers(HttpMethod.POST, READ_POSTS).access(readers)
-                        .requestMatchers("/api/**").authenticated().anyRequest().permitAll());
+                        .requestMatchers(READ_REQUESTS).access(readers).requestMatchers("/api/**")
+                        .authenticated().anyRequest().permitAll());
         return aHttp.build();
     }
 
@@ -212,12 +245,15 @@ public class SecurityConfig
     /**
      * The authentication entry point's answer: {@code 401 SESSION_EVICTED} once when the request's
      * session id is the tombstone of a session the session limits ended (SLM-C4) — the tombstone is
-     * taken, so the next call answers {@code UNAUTHENTICATED} — else {@code 401 UNAUTHENTICATED}.
-     * Only a request that needs a session reaches it: the {@code permitAll} paths and an anonymous
-     * read never do, so a stale cookie never blocks the re-login (RV-Q42-Q43 M1).
+     * taken, so the next call answers {@code UNAUTHENTICATED} — else {@code 401 ANONYMOUS_READ_OFF}
+     * for a read endpoint ({@link #READ_REQUESTS}) while the anonymous mode is configured but
+     * serves nothing right now (ANR-C8), else {@code 401 UNAUTHENTICATED} — also for a read while
+     * the mode is not configured, and for every session-only endpoint. Only a request that needs a
+     * session reaches it: the {@code permitAll} paths and an anonymous read never do, so a stale
+     * cookie never blocks the re-login (RV-Q42-Q43 M1).
      */
     static void unauthenticated(HttpServletRequest aRequest, HttpServletResponse aResponse,
-            EvictedSessions aEvicted)
+            EvictedSessions aEvicted, AnonymousClone aAnonymous)
         throws IOException
     {
         Optional<EvictedSessions.Eviction> eviction = aEvicted
@@ -225,6 +261,12 @@ public class SecurityConfig
         if (eviction.isPresent())
         {
             evicted(aResponse, eviction.get());
+        }
+        else if (READ_REQUESTS.matches(aRequest) && aAnonymous.configured()
+                && !aAnonymous.available())
+        {
+            EditorException off = Errors.anonymousReadOff();
+            problem(aResponse, off.status(), off.code(), String.valueOf(off.getMessage()));
         }
         else
         {

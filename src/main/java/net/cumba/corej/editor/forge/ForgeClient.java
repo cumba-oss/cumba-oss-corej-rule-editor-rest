@@ -59,13 +59,34 @@ public interface ForgeClient
      */
     Probe canUploadPack(ForgeCredentials aCredentials, RepositoryCoordinates aRepository);
 
+    /**
+     * What the anonymous-visibility probe found. Only a DEFINITIVE answer moves the anonymous read
+     * mode: a forge that cannot answer says nothing about the repository
+     * (PLAN-feature-rule-editor-anonymous-read-ui.md ANR-C9).
+     */
+    enum Visibility
+    {
+        /**
+         * 200: the forge served the advertisement without credentials — the repository is public.
+         */
+        PUBLIC,
+        /**
+         * 401, 403, 404 or a redirect (3xx): the repository is not anonymously readable at the
+         * configured URL — it is private, gone, or it moved or was renamed (redirects are never
+         * followed).
+         */
+        NOT_PUBLIC,
+        /** 5xx, 429, any other status, a timeout or an I/O failure: no answer either way. */
+        UNKNOWN
+    }
 
     /**
-     * The anonymous-visibility probe for the optional anonymous clone (§5.1.6):
-     * {@code GET <clone-url>/info/refs?service=git-upload-pack} with no credentials; 200 means the
-     * repository is public.
+     * The anonymous-visibility probe for the optional anonymous read mode (§5.1.6):
+     * {@code GET <clone-url>/info/refs?service=git-upload-pack} with no credentials. A probe reads
+     * the ref advertisement only; it never fetches. Never throws: an unreachable forge is
+     * {@link Visibility#UNKNOWN}.
      */
-    boolean anonymouslyReadable(RepositoryCoordinates aRepository);
+    Visibility anonymousVisibility(RepositoryCoordinates aRepository);
 
 
     /** The forge's "create pull request" page for a pushed branch (§5.2). */

@@ -323,4 +323,24 @@ class AccessTest
                 () -> access.requireReader(null));
         assertEquals("UNAUTHENTICATED", reader.code());
     }
+
+
+    @Test
+    void withoutASessionWhileTheConfiguredModeServesNothingEveryReadIsAnonymousReadOff()
+    {
+        // ANR-C8: configured, but no snapshot (never started here, as after a NOT_PUBLIC probe)
+        EditorProperties props = new EditorProperties();
+        props.getRepository().setUrl(remote.url());
+        props.getRepository().setAllowFile(true);
+        props.setWorkspaceRoot(tmp.resolve("workspaces").toString());
+        props.getAnonymous().setEnabled(true);
+        Access configured = stores.access(props, service, new FakeForge());
+        MockHttpServletRequest none = new MockHttpServletRequest("GET", "/api/tree");
+        EditorException read = assertThrows(EditorException.class,
+                () -> configured.read(null, none, v -> "read"));
+        assertEquals(HttpStatus.UNAUTHORIZED, read.status());
+        assertEquals("ANONYMOUS_READ_OFF", read.code());
+        assertEquals("ANONYMOUS_READ_OFF",
+                assertThrows(EditorException.class, () -> configured.requireReader(null)).code());
+    }
 }

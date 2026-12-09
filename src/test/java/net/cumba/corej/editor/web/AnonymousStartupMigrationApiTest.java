@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import net.cumba.corej.editor.HomeStaysCleanExtension;
+import net.cumba.corej.editor.forge.ForgeClient;
 import net.cumba.corej.editor.git.AnonymousClone;
 import net.cumba.corej.editor.git.SharedStore;
 import net.cumba.corej.editor.testing.FakeForge;
@@ -45,7 +46,7 @@ class AnonymousStartupMigrationApiTest
         FakeForge fakeForge()
         {
             FakeForge forge = new FakeForge();
-            forge.setAnonymouslyReadable(true);
+            forge.setAnonymousVisibility(ForgeClient.Visibility.PUBLIC);
             return forge;
         }
     }

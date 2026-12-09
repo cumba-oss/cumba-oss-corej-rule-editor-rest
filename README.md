@@ -109,8 +109,20 @@ forge that cannot answer keeps it on what its last probe covered for `probe-grac
 **Anonymous read** (`editor.anonymous.enabled`, default off) is an opt-in for a **public**
 repository only: the default branch's tree in the shared store is served read-only to requests
 without a session, from a commit snapshot; the store is then refreshed on a schedule
-(`editor.shared-store.refresh-interval`), every refresh re-probes visibility and the mode switches
-itself off when the probe fails (authenticated reading continues).
+(`editor.shared-store.refresh-interval`, default 10 min). Every refresh first probes anonymous
+visibility (`GET <clone-url>/info/refs?service=git-upload-pack` without credentials — a probe
+reads the ref advertisement, it is never a fetch) and acts on its three answers:
+
+| probe answer | HTTP | what the mode does |
+|---|---|---|
+| **public** | 200 | fetches without credentials and moves the snapshot to the default branch's head; a mode that was off is on again |
+| **not public** | 401, 403, 404, any 3xx (redirects are never followed: a repository that moved or was renamed no longer lives at the configured URL) | switches off at once and drops the snapshot (logged once); reads without a session answer `401 ANONYMOUS_READ_OFF` |
+| **no answer** | 429, 5xx, any other status, a timeout, an unreachable forge | changes nothing and fetches nothing: the mode keeps serving its snapshot, and every such refresh logs a warning with how long the probe has gone unanswered |
+
+The scheduled refresh keeps probing while the configuration says on, so a repository that turned
+private is **served again by itself once it is public again**; while it is not public it is only
+probed, never fetched on a schedule (only its users' own tokens fetch it). Authenticated reading
+continues whatever the mode does. `GET /api/info` answers `anonymousRead` (served right now).
 
 ## Server-side rules (PLAN-rule-editor §5.8) — each has a test
 
@@ -283,7 +295,8 @@ the served document drifts from the file — regenerate with
 | `GET /api/session` | — | `SessionInfo` (+ `notice` while a removed workspace's notice stands) | 401 `UNAUTHENTICATED` |
 | `POST /api/session/logout` | — | 204 | — |
 | `POST /api/session/notice/dismiss` | — (drops a removed workspace's notice and with it the `409 WORKSPACE_EVICTED` refusal) | 204 | 401 `UNAUTHENTICATED` |
-| `GET /api/status` | — | `{branch, head, defaultBranch, readOnly, uncommitted[{path, kind}], ignored[…], unpushed{unpushed, hasTrackingRef, aheadCount, behindCount, commits[{sha, message, author}]}, refKind: BRANCH\|TAG, workspace}` — without a workspace of its own (`workspace: false`) nothing is uncommitted or unpushed | 401 |
+| `GET /api/status` | — | `{branch, head, defaultBranch, readOnly, uncommitted[{path, kind}], ignored[…], unpushed{unpushed, hasTrackingRef, aheadCount, behindCount, commits[{sha, message, author}]}, refKind: BRANCH\|TAG, workspace, anonymous}` — without a workspace of its own (`workspace: false`) nothing is uncommitted or unpushed; `anonymous` is false for every session | 401 |
+| `GET /api/status` (no session, anonymous read on) | — | the snapshot's view: `branch` = `defaultBranch` = the default branch, `head` = the snapshot commit, `readOnly: true`, `uncommitted` / `ignored` empty, `unpushed` nothing ahead, `refKind: BRANCH`, `workspace: false`, `anonymous: true` — ⚠ also the answer to a request whose session **expired** (its cookie no longer authenticates): a client holding a session reads `anonymous: true` as the session lost | 401 `ANONYMOUS_READ_OFF` (configured, serving nothing right now), 401 `UNAUTHENTICATED` (not configured) |
 | `GET /api/branches?fetch=` | `fetch=true` refreshes the shared store (and an author's tracking refs from it) first | `{current, defaultBranch, head, branches[{name, kind: LOCAL\|REMOTE, head, current, isDefault, unpushed?}], tags[{name, head, current}]}` | 401, 502 |
 | `POST /api/branches` | `{name, branch, head}` — from the remote default branch, checked out | `Branches` | 400, 403 `READ_ONLY`, 409 `STALE` / `DIRTY_TREE` / `BRANCH_EXISTS` / `DEFAULT_BRANCH` |
 | `POST /api/branches/switch` | `{name, kind?: BRANCH\|TAG, branch, head}` — a local or a remote branch, or a tag for review (writes then `409 TAG_VIEW`) | `Branches` | 404, 409 `STALE` / `DIRTY_TREE` |
@@ -316,10 +329,12 @@ the served document drifts from the file — regenerate with
 | `POST /api/packages/export` | `{packages[{family, standard, version}], includeDraft}` — at most 1000 packages; `includeDraft` false = the release shape (an unreleased family's package left out), true = every selected package | `200 application/zip`, `rules-<branch>-<short head>.zip`: `packages.json` naming exactly the exported packages, the package files and the corpus's `LICENSE` — the release shape **minus the `source/` bundle and without the `corpus` provenance key** (a trial export of a working tree has no corpus build to record); the `X-Export-Report` header carries `{packages, rules, excluded, excludedCount, parked, parkedCount, loadErrors, loadErrorCount}` as JSON (lists capped at 50, counts exact; schema `ExportSummary`) | 400 `BAD_REQUEST` (no `packages`, an entry lacking a field, too many), 400 `PACKAGE_INVALID{problems[{code, ruleId, file, message}], excluded, parked, loadErrors}` — any refusal the corpus build would fail on (an incomplete `Standards` entry, a rule the assembly refuses, an unknown family or package, two packages under one file name, nothing left to export, an unreadable rule or packaging input), a rule filed under another family's directory than its id's (`FAMILY_DIRECTORY`) or in a file named for another id (`RULE_FILE_NAME`), or two files naming one id (`DUPLICATE_RULE_ID`) — these three are the editor's export conventions, stricter than the corpus build, which keys a file by its id alone and lets a second file naming an id replace the first; the editor copies to the worker the selected families' directories and, of the others, only the files whose name or whose id (as the view's index knows it) is of a selected family, so a misfiled rule is refused, never silently dropped — or a package the engine cannot load (`LOAD_FAILED`), and no zip; 401, 409 `RUN_IN_PROGRESS` (one run or export at a time per user / anonymous client), 429 `RATE_LIMITED` (anonymous), 503 `RUN_BUSY` (decided before anything is copied), 503 `EXPORT_ABORTED{reason}` (the worker did not finish: `TIMEOUT`, `TOO_LARGE`, `WORKER_FAILED`, `INTERRUPTED`), 503 `WORKSPACE_BUSY` |
 
 The read endpoints (`files`, `explorer`, `search`, `scenarios`, `related`, `engine/*`, `packages`,
-and the buffer-in / answer-out POSTs `analyse`, `cdt/*`, `run`, `packages/export`) serve the session's
+`status`, and the buffer-in / answer-out POSTs `analyse`, `cdt/*`, `run`, `packages/export`) serve the session's
 working tree (uncommitted changes included), else the anonymous snapshot when it is on (its HEAD;
-an anonymous run or export runs on the anonymous pool), else `401 UNAUTHENTICATED` — decided by the security chain
-before the body is read. Every `401` of an endpoint that needs a session is `401 SESSION_EVICTED{mode,
+an anonymous run or export runs on the anonymous pool), else `401 ANONYMOUS_READ_OFF` while anonymous read is
+configured but serves nothing right now (the repository is not public, or no snapshot could be fetched yet), else
+`401 UNAUTHENTICATED` — decided by the security chain before the body is read, by one method-aware matcher (a read
+path under another method, and every session-only endpoint, answers `UNAUTHENTICATED` whatever the mode does). Every `401` of an endpoint that needs a session is `401 SESSION_EVICTED{mode,
 reason}` once after the session limits ended that session (§"Session and CSRF"). Every problem carries a `code`, Spring MVC's own included (`BAD_REQUEST`
 for an unreadable body or a mistyped parameter, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, …; `INTERNAL`
 and `IO_FAILED` with a generic text — the log has the details); `GET /api/engine/schema` answers

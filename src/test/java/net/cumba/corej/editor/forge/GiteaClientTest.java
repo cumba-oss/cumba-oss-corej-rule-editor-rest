@@ -179,19 +179,47 @@ class GiteaClientTest
 
 
     @Test
-    void anonymousProbeIsTrueOnlyFor200WithoutAuth()
+    void anonymousProbeIsPublicOnlyFor200WithoutAuth()
     {
         String path = "/acme/rules.git/info/refs?service=git-upload-pack";
         server.on(path, 200, "001e# service=git-upload-pack\n0000");
-        assertTrue(client.anonymouslyReadable(repo));
+        assertEquals(ForgeClient.Visibility.PUBLIC, client.anonymousVisibility(repo));
         assertEquals("", server.seen().get(0).header("Authorization"));
-        server.on(path, 404, "");
-        assertFalse(client.anonymouslyReadable(repo));
     }
 
 
     @Test
-    void anUnreachableForgeIsNotAnonymouslyReadable() throws IOException
+    void anonymousProbeAnswersThreeWays()
+    {
+        // ANR-C9: only a definitive answer moves the anonymous mode
+        String path = "/acme/rules.git/info/refs?service=git-upload-pack";
+        for (int notPublic : new int[]
+        {
+                401, 403, 404, 301, 302, 307, 308
+        })
+        {
+            server.on(path, notPublic, "");
+            assertEquals(ForgeClient.Visibility.NOT_PUBLIC, client.anonymousVisibility(repo),
+                    "HTTP " + notPublic + ": not readable at the configured URL (never followed)");
+        }
+        for (int noAnswer : new int[]
+        {
+                429, 500, 502, 503, 504, 400, 201
+        })
+        {
+            server.on(path, noAnswer, "");
+            assertEquals(ForgeClient.Visibility.UNKNOWN, client.anonymousVisibility(repo),
+                    "HTTP " + noAnswer + " is no verdict on the repository");
+        }
+        assertEquals(ForgeClient.Visibility.NOT_PUBLIC, HttpForgeClient.visibility(300));
+        assertEquals(ForgeClient.Visibility.NOT_PUBLIC, HttpForgeClient.visibility(399));
+        assertEquals(ForgeClient.Visibility.UNKNOWN, HttpForgeClient.visibility(299));
+        assertEquals(ForgeClient.Visibility.UNKNOWN, HttpForgeClient.visibility(400));
+    }
+
+
+    @Test
+    void anUnreachableForgeIsAnUnknownVisibility() throws IOException
     {
         String base;
         try (FakeForgeServer gone = new FakeForgeServer())
@@ -199,8 +227,9 @@ class GiteaClientTest
             base = gone.baseUrl();
         }
         GiteaClient c = new GiteaClient(base + "/api/v1");
-        assertFalse(
-                c.anonymouslyReadable(RepositoryCoordinates.parse(base + "/a/b.git", true, false)));
+        assertEquals(ForgeClient.Visibility.UNKNOWN,
+                c.anonymousVisibility(RepositoryCoordinates.parse(base + "/a/b.git", true, false)),
+                "no answer, not \"private\": the mode keeps serving (ANR-F5)");
         assertEquals("FORGE_UNAVAILABLE",
                 assertThrows(EditorException.class, () -> c.user(CREDS)).code());
     }
@@ -244,7 +273,7 @@ class GiteaClientTest
                 .parse(server.baseUrl() + "/acme/rules.git/", true, false);
         server.on("/acme/rules.git/info/refs?service=git-upload-pack", 200,
                 "001e# service=git-upload-pack\n0000");
-        assertTrue(client.anonymouslyReadable(slashed));
+        assertEquals(ForgeClient.Visibility.PUBLIC, client.anonymousVisibility(slashed));
         assertEquals("/acme/rules.git/info/refs?service=git-upload-pack",
                 server.seen().get(0).path());
     }

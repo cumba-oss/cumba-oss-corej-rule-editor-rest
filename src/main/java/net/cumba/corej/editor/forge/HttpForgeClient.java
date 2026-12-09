@@ -145,19 +145,40 @@ abstract class HttpForgeClient implements ForgeClient
 
 
     @Override
-    public boolean anonymouslyReadable(RepositoryCoordinates aRepository)
+    public Visibility anonymousVisibility(RepositoryCoordinates aRepository)
     {
         HttpRequest req = HttpRequest.newBuilder(advertisement(aRepository, "git-upload-pack"))
                 .GET().timeout(TIMEOUT).header("User-Agent", USER_AGENT).build();
+        int status;
         try
         {
-            return send(req, "the anonymous visibility probe").statusCode() == 200;
+            status = send(req, "the anonymous visibility probe").statusCode();
         }
         catch (EditorException e)
         {
-            // an unreachable forge is "not visible" for the anonymous clone, not an error
-            return false;
+            // an unreachable forge says nothing about the repository: no verdict, not "private"
+            return Visibility.UNKNOWN;
         }
+        return visibility(status);
+    }
+
+
+    /**
+     * The anonymous probe's verdict for an HTTP status (ANR-C9): 200 public; 401 / 403 / 404 and
+     * every 3xx — the client never follows a redirect, and a repository that moved or was renamed
+     * no longer lives at the configured URL — not public; anything else no answer.
+     */
+    static Visibility visibility(int aStatus)
+    {
+        if (aStatus == 200)
+        {
+            return Visibility.PUBLIC;
+        }
+        if (aStatus == 401 || aStatus == 403 || aStatus == 404 || (aStatus >= 300 && aStatus < 400))
+        {
+            return Visibility.NOT_PUBLIC;
+        }
+        return Visibility.UNKNOWN;
     }
 
 
